@@ -14263,7 +14263,9 @@ function renderTablaAuditoriaZk() {
                 colorFila = 'bg-orange-50';
                 statusBadge = `<span class="bg-orange-100 text-orange-700 px-2 py-0.5 rounded text-[9px] font-black uppercase">❌ FALTA</span>`;
             } else if (m.estado === 'JUSTIFICADA') {
-                statusBadge = `<span class="bg-blue-100 text-blue-700 px-2 py-0.5 rounded text-[9px] font-black uppercase">PERMISO / BAJA MED.</span>`;
+                statusBadge = `<span class="bg-blue-100 text-blue-700 px-2 py-0.5 rounded text-[9px] font-black uppercase">JUSTIFICADO</span>`;
+            } else if (m.estado === 'BAJA_MEDICA') {
+                statusBadge = `<span class="bg-purple-100 text-purple-700 px-2 py-0.5 rounded text-[9px] font-black uppercase">BAJA MÉDICA (75%)</span>`;
             }
 
            if (m.estado === 'ATRASO_GRAVE') {
@@ -14281,7 +14283,7 @@ function renderTablaAuditoriaZk() {
                         ${m.estado === 'ATRASO_GRAVE' ? '<option value="JUSTIFICAR_ATRASO">✅ Perdonar (Solo cobrar Minutos Perdidos)</option>' : ''}
                         <option value="MODIFICAR_MANUAL">✍️ Modificar Hora Manual</option>
                         <option value="FALTA_JUSTIFICADA">Falta Justificada (1 Día)</option>
-                        <option value="BAJA_MEDICA">Baja Médica (No descuenta)</option>
+                        <option value="BAJA_MEDICA">Baja Médica (Paga 75%)</option>
                         <option value="VACACION">Día de Vacación</option>
                         <option value="FERIADO">Día Feriado</option>
                     </select>
@@ -14334,6 +14336,9 @@ function justificarFaltaZK(empId, idxMarca, accion) {
     } else if (accion === 'JUSTIFICAR_ATRASO') {
         marca.estado = 'ATRASO';
         marca.obs = 'Admin: Atraso con respaldo aceptado (Paga minutos)';
+    } else if (accion === 'BAJA_MEDICA') {
+        marca.estado = 'BAJA_MEDICA';
+        marca.obs = 'Baja Médica (Subsidio 75%)';
     } else if (accion === 'FALTA_JUSTIFICADA') {
         marca.estado = 'FALTA_JUSTIFICADA';
         marca.obs = 'Permiso Aprobado (Sin multa)';
@@ -14541,14 +14546,15 @@ function renderPlanillaGeneral() {
             penalizacionAtraso = totalMinAtraso * costoPorMinuto;
             
             // 2. LÓGICA ESTRICTA: 2x1 para Faltas Injustificadas | 1x1 para Justificadas o Castigos | 0 para Bajas Médicas
-            penalizacionFalta = (totalFaltasInjus * (costoPorDia * 2)) + (totalFaltasJus * costoPorDia);
+            const PORCENTAJE_PAGO_BAJA_MEDICA = 0.75; // BAJA MÉDICA: se paga el 75% del día (DL 13214 Art. 28). Cambie este número si su contador indica otro.
+            penalizacionFalta = (totalFaltasInjus * (costoPorDia * 2)) + (totalFaltasJus * costoPorDia) + (totalBajasMedicas * costoPorDia * (1 - PORCENTAJE_PAGO_BAJA_MEDICA));
         }
 
         let htmlAtraso = penalizacionAtraso > 0 ? `- Bs ${penalizacionAtraso.toFixed(2)}<br><span class="text-[8px] text-slate-400 uppercase tracking-widest">${totalMinAtraso} min</span>` : '-';
         
         let txtFaltas = (totalFaltasInjus > 0 ? `${totalFaltasInjus} Falta(2x1)` : '') + 
                         (totalFaltasJus > 0 ? `<br>${totalFaltasJus} Perm/Cast(1x1)` : '') + 
-                        (totalBajasMedicas > 0 ? `<br>${totalBajasMedicas} Baja Med` : '');
+                        (totalBajasMedicas > 0 ? `<br>${totalBajasMedicas} Baja Med(75%)` : '');
                         
         let htmlFalta = (penalizacionFalta > 0 || totalBajasMedicas > 0) ? `- Bs ${penalizacionFalta.toFixed(2)}<br><span class="text-[8px] text-slate-400 uppercase tracking-widest leading-tight block mt-1">${txtFaltas}</span>` : '-';
 
