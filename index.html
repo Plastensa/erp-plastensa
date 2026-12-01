@@ -3513,6 +3513,54 @@
             centrales: "", productos: "", clientes: "", caja: "", rrhh: ""
         };
 
+        // ===== PROTECCIÓN Y AVISOS DE GUARDADO =====
+        // No se guarda una parte de los datos hasta que haya terminado de cargar desde la nube.
+        let productosCargados = false;
+        let rrhhCargado = false;
+        let erroresGuardado = {};
+
+        function mostrarAvisoGuardado(texto, color) {
+            let aviso = document.getElementById('aviso-guardado');
+            if (!aviso) {
+                aviso = document.createElement('div');
+                aviso.id = 'aviso-guardado';
+                aviso.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99999;padding:12px 16px;color:#fff;font-weight:800;font-size:14px;text-align:center;font-family:sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.3);';
+                document.body.appendChild(aviso);
+            }
+            aviso.style.background = color;
+            aviso.innerHTML = texto;
+            aviso.style.display = 'block';
+        }
+
+        function ocultarAvisoGuardado() {
+            const aviso = document.getElementById('aviso-guardado');
+            if (aviso) aviso.style.display = 'none';
+        }
+
+        function guardadoTerminado(clave) {
+            delete erroresGuardado[clave];
+            if (Object.keys(erroresGuardado).length === 0 && navigator.onLine) ocultarAvisoGuardado();
+        }
+
+        function guardadoFallido(clave, nombre, error) {
+            console.error("Error guardando " + clave + ": ", error);
+            erroresGuardado[clave] = true;
+            ultimaVezGuardado[clave] = ""; // Así el próximo guardado lo vuelve a intentar
+            let motivo = 'Revisa tu conexión a internet y presiona REINTENTAR.';
+            const msj = String((error && error.message) || '');
+            if (error && error.code === 'permission-denied') motivo = 'Tu usuario no tiene permiso para guardar estos datos.';
+            else if (msj.includes('maximum') || msj.includes('size')) motivo = 'El documento llegó a su límite de tamaño. Avisa al administrador del sistema.';
+            mostrarAvisoGuardado('❌ NO SE GUARDÓ: ' + nombre + '. ' + motivo + ' <button onclick="save()" style="margin-left:12px;background:#fff;color:#b91c1c;border:none;padding:6px 14px;border-radius:8px;font-weight:800;cursor:pointer;">REINTENTAR</button>', '#b91c1c');
+        }
+
+        window.addEventListener('offline', () => {
+            mostrarAvisoGuardado('⚠️ SIN INTERNET: los cambios se guardarán cuando vuelva la conexión. No cierres ni recargues el ERP.', '#b45309');
+        });
+        window.addEventListener('online', () => {
+            if (Object.keys(erroresGuardado).length === 0) ocultarAvisoGuardado();
+            else save();
+        });
+
         // 3. FUNCIÓN DE GUARDADO EN LA NUBE (INTELIGENTE Y ANTI-COLAPSO)
         function save() {
             if (!erpDataLoaded) {
@@ -3544,25 +3592,25 @@
                     dbTolva: dbTolva,
                     pizarraMateriaPrima: JSON.stringify(pizarraMateriaPrima),
                     dbCotizacionesPerdidas: JSON.stringify(dbCotizacionesPerdidas)
-                }).catch(error => console.error("Error guardando centrales: ", error));
+                }).then(() => guardadoTerminado('centrales'), error => guardadoFallido('centrales', 'Datos generales (personal, precios, tolva)', error));
                 ultimaVezGuardado.centrales = paqueteCentrales;
             }
 
             // 2. Solo guardamos Catálogo de Productos si hubo un cambio
-            if (paqueteProductos !== ultimaVezGuardado.productos) {
+            if (productosCargados && paqueteProductos !== ultimaVezGuardado.productos) {
                 db.collection("plastensa_erp").doc("datos_productos").set({
                     products: paqueteProductos
-                }, { merge: true }).catch(error => console.error("Error guardando productos: ", error));
+                }, { merge: true }).then(() => guardadoTerminado('productos'), error => guardadoFallido('productos', 'Catálogo y stock', error));
                 ultimaVezGuardado.productos = paqueteProductos;
                 localStorage.setItem('plast_products', paqueteProductos);
             }
 
             // 5. Solo guardamos Asistencias y Boletas si hubo un cambio
-            if (paqueteRRHH !== ultimaVezGuardado.rrhh) {
+            if (rrhhCargado && paqueteRRHH !== ultimaVezGuardado.rrhh) {
                 db.collection("plastensa_erp").doc("datos_rrhh").set({
                     dbAsistenciaAuditada: JSON.stringify(dbAsistenciaAuditada),
                     dbBoletasEmitidas: JSON.stringify(dbBoletasEmitidas)
-                }, { merge: true }).catch(error => console.error("Error guardando RRHH: ", error));
+                }, { merge: true }).then(() => guardadoTerminado('rrhh'), error => guardadoFallido('rrhh', 'Asistencia y boletas de RRHH', error));
                 ultimaVezGuardado.rrhh = paqueteRRHH;
             }
 
@@ -4010,7 +4058,7 @@ function iniciarRadar(userEmail) {
     // === NUEVOS RADARES PARA LOS CAJONES SEPARADOS (CANDADO DE CARGA ELIMINADO) ===
     db.collection("plastensa_erp").doc("datos_productos").onSnapshot((doc) => {
         if (doc.exists) { 
-            products = JSON.parse(doc.data().products); 
+            products = JSON.parse(doc.data().products); productosCargados = true; 
             if(currentUser) { renderCatalogList(); renderInventarioBloques(); } 
         }
     });
@@ -4063,7 +4111,7 @@ function iniciarRadar(userEmail) {
         if (doc.exists) { 
             const data = doc.data();
             dbAsistenciaAuditada = data.dbAsistenciaAuditada ? JSON.parse(data.dbAsistenciaAuditada) : [];
-            dbBoletasEmitidas = data.dbBoletasEmitidas ? JSON.parse(data.dbBoletasEmitidas) : [];
+            dbBoletasEmitidas = data.dbBoletasEmitidas ? JSON.parse(data.dbBoletasEmitidas) : []; rrhhCargado = true;
             if(currentUser && typeof renderPlanillaGeneral === 'function') renderPlanillaGeneral(); 
         }
     });
