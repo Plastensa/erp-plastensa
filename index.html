@@ -14266,6 +14266,10 @@ function renderTablaAuditoriaZk() {
                 statusBadge = `<span class="bg-blue-100 text-blue-700 px-2 py-0.5 rounded text-[9px] font-black uppercase">JUSTIFICADO</span>`;
             } else if (m.estado === 'BAJA_MEDICA') {
                 statusBadge = `<span class="bg-purple-100 text-purple-700 px-2 py-0.5 rounded text-[9px] font-black uppercase">BAJA MÉDICA (75%)</span>`;
+            } else if (m.estado === 'FALTA_JUSTIFICADA') {
+                statusBadge = `<span class="bg-slate-200 text-slate-700 px-2 py-0.5 rounded text-[9px] font-black uppercase">PERMISO (DESCUENTA 1 DÍA)</span>`;
+            } else if (m.estado === 'ATRASO_CASTIGADO_DIA') {
+                statusBadge = `<span class="bg-red-100 text-red-600 px-2 py-0.5 rounded text-[9px] font-black uppercase">CASTIGO (PIERDE 1 DÍA)</span>`;
             }
 
            if (m.estado === 'ATRASO_GRAVE') {
@@ -14275,13 +14279,14 @@ function renderTablaAuditoriaZk() {
 
             // Selector para que RRHH tome decisiones
             let selectorAccion = '';
-            if (m.estado === 'FALTA' || m.estado === 'FALTA_MARCA' || m.estado === 'ATRASO_GRAVE') {
+            if (m.estado === 'FALTA' || m.estado === 'FALTA_MARCA' || m.estado === 'ATRASO_GRAVE' || m.obs) {
                 selectorAccion = `
                     <select onchange="justificarFaltaZK('${empId}', ${idx}, this.value)" class="text-[9px] font-bold border border-slate-300 rounded p-1.5 ml-2 bg-white text-slate-600 outline-none w-[150px] shadow-sm">
                         <option value="">-- Decisión Admin --</option>
                         ${m.estado === 'ATRASO_GRAVE' ? '<option value="CASTIGAR_FALTA">🚨 Castigar como Falta Injust. (Día Entero)</option>' : ''}
                         ${m.estado === 'ATRASO_GRAVE' ? '<option value="JUSTIFICAR_ATRASO">✅ Perdonar (Solo cobrar Minutos Perdidos)</option>' : ''}
                         <option value="MODIFICAR_MANUAL">✍️ Modificar Hora Manual</option>
+                        ${m.estado !== 'FALTA' ? '<option value="MARCAR_FALTA">❌ Marcar como Falta Injustificada</option>' : ''}
                         <option value="FALTA_JUSTIFICADA">Falta Justificada (1 Día)</option>
                         <option value="BAJA_MEDICA">Baja Médica (Paga 75%)</option>
                         <option value="VACACION">Día de Vacación</option>
@@ -14336,6 +14341,9 @@ function justificarFaltaZK(empId, idxMarca, accion) {
     } else if (accion === 'JUSTIFICAR_ATRASO') {
         marca.estado = 'ATRASO';
         marca.obs = 'Admin: Atraso con respaldo aceptado (Paga minutos)';
+    } else if (accion === 'MARCAR_FALTA') {
+        marca.estado = 'FALTA';
+        marca.obs = 'Admin: Corregido a Falta Injustificada';
     } else if (accion === 'BAJA_MEDICA') {
         marca.estado = 'BAJA_MEDICA';
         marca.obs = 'Baja Médica (Subsidio 75%)';
@@ -14423,8 +14431,13 @@ function guardarAuditoriaAsistencia() {
 
     // Resumimos mes y año (Ej: 07/2026)
     const lblRango = document.getElementById('zk-lbl-rango').innerText; // Ej "2026-07-01 al 2026-07-31"
-    const parts = lblRango.split(' al ')[0].split('-');
-    const mesAnio = `${parts[1]}/${parts[0]}`; // "07/2026"
+    let mesAnio;
+    if (lblRango.startsWith('MES REABIERTO: ')) {
+        mesAnio = lblRango.replace('MES REABIERTO: ', '').trim(); // Mes reabierto: "07/2026"
+    } else {
+        const parts = lblRango.split(' al ')[0].split('-');
+        mesAnio = `${parts[1]}/${parts[0]}`; // "07/2026"
+    }
 
     let resumenMes = [];
 
