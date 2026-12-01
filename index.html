@@ -5,9 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes">
     <title>ERP PLASTENSA - Santa Cruz</title>
    <link href="estilos.css" rel="stylesheet">
-    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://unpkg.com/lucide@1.24.0"></script>
     <script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
-    <script src="https://unpkg.com/html5-qrcode"></script>
+    <script src="https://unpkg.com/html5-qrcode@2.3.8"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
@@ -2763,7 +2763,7 @@
                                 <input type="file" id="restoreFileInput" accept=".json" class="hidden" onchange="restaurarDesdeJSON(event)">
                                 <button onclick="document.getElementById('restoreFileInput').click()" class="w-full h-full bg-orange-600 text-white px-8 py-6 rounded-xl font-black hover:bg-orange-700 transition-colors flex flex-col items-center justify-center gap-3 shadow-lg">
                                     <i data-lucide="upload-cloud" class="w-8 h-8"></i> 
-                                    <span>RESTAURAR SISTEMA</span>
+                                    <span>RESTAURAR SISTEMA (DESACTIVADO)</span>
                                 </button>
                             </div>
 
@@ -3660,6 +3660,10 @@ function exportarExcelMaestro() {
 function restaurarDesdeJSON(event) {
     const file = event.target.files[0];
     if (!file) return;
+    // DESACTIVADO (dic-2026): no recuperaba pedidos, clientes ni caja, y podía borrar la tolva y la pizarra.
+    // Para recuperar datos se usan los respaldos automáticos de Firestore (Google Cloud → Firestore → Recuperación ante desastres).
+    event.target.value = '';
+    return alert("⛔ La restauración desde archivo está desactivada porque podía borrar datos.\n\nSi necesitas recuperar información, se hace desde los respaldos automáticos de Firestore.");
 
     // 1. ALERTA DE SEGURIDAD EXTREMA
     const confirmacion = confirm("⚠️ ADVERTENCIA CRÍTICA ⚠️\n\nEstás a punto de SOBRESCRIBIR TODA LA BASE DE DATOS en la nube con este archivo.\n\nCualquier venta, bloque o movimiento registrado DESPUÉS de que descargaste este archivo SE PERDERÁ PARA SIEMPRE.\n\n¿Estás 100% seguro de que quieres inyectar este respaldo?");
