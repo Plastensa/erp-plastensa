@@ -3449,6 +3449,8 @@
         // 1ro se inicializa, 2do se llama a la BD (Este orden es crucial)
         firebase.initializeApp(firebaseConfig);
         const db = firebase.firestore();
+        // MEMORIA LOCAL: el equipo guarda lo ya descargado y, al volver a entrar, solo baja lo nuevo.
+        db.enablePersistence({ synchronizeTabs: true }).catch(err => console.warn("Memoria local no disponible:", err.code));
 
         // 1. Variables globales vacías (Se llenarán mágicamente desde la nube)
         let products = []; let quotes = []; let orders = []; let dbClients = [];let dbMovimientosCaja = [];
@@ -3518,6 +3520,20 @@
         let productosCargados = false;
         let rrhhCargado = false;
         let erroresGuardado = {};
+        // Los datos que vienen de la memoria local se muestran al instante, pero no se guarda
+        // ni se numera nada hasta que la nube confirme que son los datos actuales.
+        let pedidosSincronizados = false;
+        let cotizacionesSincronizadas = false;
+        let ultimaFirmaCentrales = null, ultimaFirmaProductos = null, ultimaFirmaRRHH = null;
+
+        function actualizarAvisoSincronizacion() {
+            const listo = erpDataLoaded && productosCargados && pedidosSincronizados && cotizacionesSincronizadas;
+            if (!listo) {
+                if (navigator.onLine && Object.keys(erroresGuardado).length === 0) mostrarAvisoGuardado('⏳ SINCRONIZANDO CON LA NUBE... Espere unos segundos antes de registrar datos.', '#1d4ed8');
+            } else if (Object.keys(erroresGuardado).length === 0 && navigator.onLine) {
+                ocultarAvisoGuardado();
+            }
+        }
 
         function mostrarAvisoGuardado(texto, color) {
             let aviso = document.getElementById('aviso-guardado');
@@ -4003,7 +4019,15 @@ firebase.auth().onAuthStateChanged((user) => {
 // El Radar SÓLO se prende cuando Google nos ha dado permiso de entrar a la bóveda
 function iniciarRadar(userEmail) {
     // RADAR 1: DATOS CENTRALES (Liviano + Rescate de datos viejos)
-    db.collection("plastensa_erp").doc("datos_centrales").onSnapshot((doc) => {
+    db.collection("plastensa_erp").doc("datos_centrales").onSnapshot({ includeMetadataChanges: true }, (doc) => {
+        // Si solo cambió el estado de sincronización (los datos son los mismos), no se vuelve a procesar
+        const firmaCentrales = doc.exists ? JSON.stringify(doc.data()) : '';
+        if (doc.exists && firmaCentrales === ultimaFirmaCentrales) {
+            if (!doc.metadata.fromCache) erpDataLoaded = true;
+            actualizarAvisoSincronizacion();
+            return;
+        }
+        if (doc.exists) ultimaFirmaCentrales = firmaCentrales;
         if (doc.exists) {
             const data = doc.data();
             
@@ -4025,8 +4049,9 @@ function iniciarRadar(userEmail) {
             pizarraMateriaPrima = data.pizarraMateriaPrima ? JSON.parse(data.pizarraMateriaPrima) : {};
             dbCotizacionesPerdidas = data.dbCotizacionesPerdidas ? JSON.parse(data.dbCotizacionesPerdidas) : [];
             
-            erpDataLoaded = true;
+            if (!doc.metadata.fromCache) erpDataLoaded = true; // Solo con datos confirmados por la nube
             radarActivo = true;
+            actualizarAvisoSincronizacion();
 
             if (!document.getElementById('login-screen').classList.contains('hidden')) {
                 const localUser = dbIntSellers.find(u => u.email === userEmail);
@@ -4049,7 +4074,7 @@ function iniciarRadar(userEmail) {
             } else {
                 if(currentUser) renderAll();
             }
-        } else {
+        } else if (!doc.metadata.fromCache) {
             dbIntSellers = [{name: 'Administrador Planta', email: 'admin@plastensa.com', pass: '1234nando', ci:'0', phone:'0', role: 'ADMIN'}];
             erpDataLoaded = true;
             save();
@@ -4060,10 +4085,14 @@ function iniciarRadar(userEmail) {
     });
 
     // === NUEVOS RADARES PARA LOS CAJONES SEPARADOS (CANDADO DE CARGA ELIMINADO) ===
-    db.collection("plastensa_erp").doc("datos_productos").onSnapshot((doc) => {
+    db.collection("plastensa_erp").doc("datos_productos").onSnapshot({ includeMetadataChanges: true }, (doc) => {
         if (doc.exists) { 
-            products = JSON.parse(doc.data().products); productosCargados = true; 
-            if(currentUser) { renderCatalogList(); renderInventarioBloques(); } 
+            const firma = doc.data().products;
+            const cambio = firma !== ultimaFirmaProductos;
+            if (cambio) { ultimaFirmaProductos = firma; products = JSON.parse(firma); }
+            if (!doc.metadata.fromCache) productosCargados = true; // Solo con datos confirmados por la nube
+            actualizarAvisoSincronizacion();
+            if (cambio && currentUser) { renderCatalogList(); renderInventarioBloques(); } 
         }
     });
 
@@ -4111,12 +4140,18 @@ function iniciarRadar(userEmail) {
     });
 
     // RADAR PARA ASISTENCIA Y BOLETAS (SE MANTIENE AQUÍ TEMPORALMENTE)
-    db.collection("plastensa_erp").doc("datos_rrhh").onSnapshot((doc) => {
+    db.collection("plastensa_erp").doc("datos_rrhh").onSnapshot({ includeMetadataChanges: true }, (doc) => {
         if (doc.exists) { 
             const data = doc.data();
-            dbAsistenciaAuditada = data.dbAsistenciaAuditada ? JSON.parse(data.dbAsistenciaAuditada) : [];
-            dbBoletasEmitidas = data.dbBoletasEmitidas ? JSON.parse(data.dbBoletasEmitidas) : []; rrhhCargado = true;
-            if(currentUser && typeof renderPlanillaGeneral === 'function') renderPlanillaGeneral(); 
+            const firma = String(data.dbAsistenciaAuditada) + '|' + String(data.dbBoletasEmitidas);
+            const cambio = firma !== ultimaFirmaRRHH;
+            if (cambio) {
+                ultimaFirmaRRHH = firma;
+                dbAsistenciaAuditada = data.dbAsistenciaAuditada ? JSON.parse(data.dbAsistenciaAuditada) : [];
+                dbBoletasEmitidas = data.dbBoletasEmitidas ? JSON.parse(data.dbBoletasEmitidas) : [];
+            }
+            if (!doc.metadata.fromCache) rrhhCargado = true; // Solo con datos confirmados por la nube
+            if(cambio && currentUser && typeof renderPlanillaGeneral === 'function') renderPlanillaGeneral(); 
         }
     });
 
@@ -4152,14 +4187,20 @@ function iniciarRadar(userEmail) {
     // ==================================================
 
 // RADARES INDIVIDUALES: COTIZACIONES Y PEDIDOS
-    db.collection("cotizaciones").onSnapshot((snapshot) => {
+    db.collection("cotizaciones").onSnapshot({ includeMetadataChanges: true }, (snapshot) => {
+        if (!snapshot.metadata.fromCache) cotizacionesSincronizadas = true;
+        actualizarAvisoSincronizacion();
+        if (snapshot.docChanges().length === 0 && quotes.length > 0) return; // Solo cambió el estado de sincronización
         let tempQ = [];
         snapshot.forEach(doc => tempQ.push(doc.data()));
         quotes = tempQ.sort((a,b) => String(b.id).localeCompare(String(a.id)));
         if(currentUser) renderAll();
     });
 
-    db.collection("pedidos").onSnapshot((snapshot) => {
+    db.collection("pedidos").onSnapshot({ includeMetadataChanges: true }, (snapshot) => {
+        if (!snapshot.metadata.fromCache) pedidosSincronizados = true;
+        actualizarAvisoSincronizacion();
+        if (snapshot.docChanges().length === 0 && orders.length > 0) return; // Solo cambió el estado de sincronización
         let tempO = [];
         snapshot.forEach(doc => tempO.push(doc.data()));
         orders = tempO.sort(ordenarPedidosRecientesPrimero);
@@ -6895,6 +6936,41 @@ function renderDashboard() {
             if(window.lucide) lucide.createIcons();
         }
 
+
+// ===== VISTA "MES ACTUAL + PENDIENTES" (Reg. de Ventas y Crono. Entregas) =====
+let mesesVisiblesVentas = 1;    // 1 = solo el mes actual (más los pendientes)
+let mesesVisiblesEntregas = 1;
+
+function claveMesPedido(o) { // Convierte "4/12/2026" en "2026-12" para comparar meses
+    const p = String(o.date || '').split('/');
+    if (p.length !== 3) return '';
+    return `${p[2]}-${p[1].padStart(2, '0')}`;
+}
+function claveMesHaceN(n) { // n = 0 es el mes actual, 1 el anterior, etc.
+    const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - n);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+function pedidoAnulado(o) { return o.status === 'ANULADO' || o.status === 'PERDIDA'; }
+function pedidoConDespachoPendiente(o) {
+    if (pedidoAnulado(o)) return false;
+    return (o.items || []).some(it => (Number(it.qty) || 0) - (Number(it.entregado) || 0) >= 0.01);
+}
+function pedidoConPendientes(o) { // Pago, factura (si es CF) o despacho pendiente
+    if (pedidoAnulado(o)) return false;
+    const pagoPendiente = o.estadoPago !== 'COMPLETO';
+    const facturaPendiente = o.type === 'CF' && !o.facturado;
+    return pagoPendiente || facturaPendiente || pedidoConDespachoPendiente(o);
+}
+function filaCargarMesAnterior(meses, accionJs, columnas) {
+    const desde = claveMesHaceN(meses - 1);
+    const hayMasAntiguos = orders.some(o => { const k = claveMesPedido(o); return k && k < desde; });
+    if (!hayMasAntiguos) {
+        return `<tr><td colspan="${columnas}" style="padding:16px;text-align:center;font-size:11px;font-weight:700;color:#94a3b8;">No hay registros más antiguos.</td></tr>`;
+    }
+    const [anio, mes] = claveMesHaceN(meses).split('-');
+    return `<tr><td colspan="${columnas}" style="padding:16px;text-align:center;"><button onclick="${accionJs}" style="background:#1e293b;color:#fff;border:none;padding:12px 24px;border-radius:12px;font-weight:900;font-size:12px;letter-spacing:.08em;text-transform:uppercase;cursor:pointer;">⬇️ Cargar mes anterior (${mes}/${anio})</button></td></tr>`;
+}
+
         function renderRegistroVentas() {
             const tbody = document.getElementById('registro-ventas-body');
             const selectMes = document.getElementById('filter-reg-mes');
@@ -6914,7 +6990,7 @@ function renderDashboard() {
             const valVend = selectVend.value || 'ALL';
             const valTexto = inputTexto ? inputTexto.value.toLowerCase() : '';
 
-            let optionsMes = `<option value="ALL">Todos los meses</option>`;
+            let optionsMes = `<option value="ALL">Mes actual + pendientes</option><option value="HISTORIAL" ${valMes === 'HISTORIAL' ? 'selected' : ''}>Todo el historial</option>`;
             Array.from(meses).sort().reverse().forEach(m => { optionsMes += `<option value="${m}" ${valMes === m ? 'selected' : ''}>${m}</option>`; });
             selectMes.innerHTML = optionsMes;
 
@@ -6928,7 +7004,7 @@ function renderDashboard() {
             orders.filter(o => {
                 if (esAuditor && o.type !== 'CF') return false; // ESCUDO FANTASMA
                 let matchMes = true; let matchVend = true; let matchTexto = true;
-                if (valMes !== 'ALL') {
+                if (valMes !== 'ALL' && valMes !== 'HISTORIAL') {
                     const parts = o.date.split('/');
                     if(parts.length === 3 && `${parts[1].padStart(2, '0')}/${parts[2]}` !== valMes) matchMes = false;
                     else if (parts.length !== 3) matchMes = false;
@@ -6943,6 +7019,11 @@ function renderDashboard() {
                     if (!enOrden && !enCliente && !enNit) matchTexto = false;
                 }
 
+                // Vista por defecto: meses cargados + todo lo que tenga algo pendiente
+                if (valMes === 'ALL' && !valTexto) {
+                    const enVentana = claveMesPedido(o) >= claveMesHaceN(mesesVisiblesVentas - 1);
+                    if (!enVentana && !pedidoConPendientes(o)) return false;
+                }
                 return matchMes && matchVend && matchTexto;
             }).forEach(o => {
                 // Cálculo de comisión neta (idéntico al del CSV)
@@ -7064,6 +7145,7 @@ function renderDashboard() {
                         </td>
                     </tr>`;
             });
+            if (valMes === 'ALL' && !valTexto) html += filaCargarMesAnterior(mesesVisiblesVentas, 'mesesVisiblesVentas++; renderRegistroVentas();', 20);
             tbody.innerHTML = html || `<tr><td colspan="19" class="p-10 text-center font-bold text-slate-400 italic">No hay ventas que coincidan con el filtro.</td></tr>`;
             if(window.lucide) lucide.createIcons();
         }
@@ -7082,7 +7164,7 @@ function renderDashboard() {
     const valVend = selectVend.value || 'ALL';
     const valTexto = inputTexto ? inputTexto.value.toLowerCase() : '';
     
-    let optionsMes = `<option value="ALL">Todos los meses</option>`; Array.from(meses).sort().reverse().forEach(m => { optionsMes += `<option value="${m}" ${valMes === m ? 'selected' : ''}>${m}</option>`; }); selectMes.innerHTML = optionsMes;
+    let optionsMes = `<option value="ALL">Mes actual + pendientes</option><option value="HISTORIAL" ${valMes === 'HISTORIAL' ? 'selected' : ''}>Todo el historial</option>`; Array.from(meses).sort().reverse().forEach(m => { optionsMes += `<option value="${m}" ${valMes === m ? 'selected' : ''}>${m}</option>`; }); selectMes.innerHTML = optionsMes;
     let optionsVend = `<option value="ALL">Todos los vendedores</option>`; Array.from(vendedores).sort().forEach(v => { optionsVend += `<option value="${v}" ${valVend === v ? 'selected' : ''}>${v}</option>`; }); selectVend.innerHTML = optionsVend;
 
    let html = ''; let totalM3 = 0;
@@ -7092,7 +7174,7 @@ function renderDashboard() {
     orders.filter(o => {
         if (esAuditor && o.type !== 'CF') return false; // ESCUDO FANTASMA
         let matchMes = true; let matchVend = true; let matchTexto = true;
-        if (selectMes.value !== 'ALL') { const parts = o.date.split('/'); if(parts.length===3 && `${parts[1].padStart(2,'0')}/${parts[2]}`!==selectMes.value) matchMes=false; else if(parts.length!==3) matchMes=false; }
+        if (selectMes.value !== 'ALL' && selectMes.value !== 'HISTORIAL') { const parts = o.date.split('/'); if(parts.length===3 && `${parts[1].padStart(2,'0')}/${parts[2]}`!==selectMes.value) matchMes=false; else if(parts.length!==3) matchMes=false; }
         if (selectVend.value !== 'ALL' && o.vendedorInterno !== selectVend.value) matchVend = false;
         
         // Búsqueda inteligente por texto
@@ -7103,6 +7185,11 @@ function renderDashboard() {
             if (!enOrden && !enCliente && !enItems) matchTexto = false;
         }
         
+        // Vista por defecto: meses cargados + pedidos con saldo pendiente de entrega
+        if (valMes === 'ALL' && !valTexto) {
+            const enVentana = claveMesPedido(o) >= claveMesHaceN(mesesVisiblesEntregas - 1);
+            if (!enVentana && !pedidoConDespachoPendiente(o)) return false;
+        }
         return matchMes && matchVend && matchTexto;
     }).forEach(o => {
         if(o.items) {
@@ -7154,6 +7241,7 @@ function renderDashboard() {
     });
 
     totalDisplay.innerText = `${totalM3.toFixed(2)} M3`;
+    if (valMes === 'ALL' && !valTexto) html += filaCargarMesAnterior(mesesVisiblesEntregas, 'mesesVisiblesEntregas++; renderMasterLog();', 15);
     tbody.innerHTML = html || '<tr><td colspan="14" class="p-10 text-center font-bold text-slate-300 italic">No hay registros con estos filtros.</td></tr>';
     if(window.lucide) lucide.createIcons();
 }
@@ -8092,6 +8180,10 @@ let dbTransportistas = [
 ];
 
 function generarCorrelativoMensual() {
+    if (!pedidosSincronizados || !cotizacionesSincronizadas) {
+        alert("⏳ El sistema todavía se está sincronizando con la nube.\n\nEspere unos segundos e intente de nuevo, para no repetir números.");
+        throw new Error("Sincronizando: numeración en pausa");
+    }
     const now = new Date();
     const mesAnio = `${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
     const todas = [...quotes, ...orders];
@@ -10750,6 +10842,10 @@ renderAll();
 
 // --- NUEVO GENERADOR DE PEDIDOS INDEPENDIENTE (CON REINICIO MENSUAL) ---
 function generarCorrelativoPedido() {
+    if (!pedidosSincronizados || !cotizacionesSincronizadas) {
+        alert("⏳ El sistema todavía se está sincronizando con la nube.\n\nEspere unos segundos e intente de nuevo, para no repetir números.");
+        throw new Error("Sincronizando: numeración en pausa");
+    }
     const pedidos = orders || [];
     const fecha = new Date();
     const mes = String(fecha.getMonth() + 1).padStart(2, '0');
