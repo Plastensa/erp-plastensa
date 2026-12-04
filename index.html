@@ -2110,7 +2110,8 @@
                             <p class="text-[10px] font-black text-slate-400 uppercase tracking-widest mt-1">Análisis de rendimiento, conversión y pérdidas</p>
                         </div>
                         <div class="w-full md:w-auto">
-                            <input type="month" id="dash-filtro-mes" onchange="renderDashboard()" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-700 outline-none focus:ring-2 focus:ring-indigo-500 shadow-sm text-sm">
+                            <select id="dash-filtro-anio" onchange="document.getElementById('dash-filtro-mes').value=''; renderDashboard()" class="w-full md:w-auto mb-2 md:mb-0 md:mr-2 px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-700 outline-none shadow-sm text-sm"><option value="">Ver año completo...</option></select>
+                            <input type="month" id="dash-filtro-mes" onchange="document.getElementById('dash-filtro-anio').value=''; renderDashboard()" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-700 outline-none focus:ring-2 focus:ring-indigo-500 shadow-sm text-sm">
                         </div>
                     </div>
 
@@ -6696,8 +6697,14 @@ function eliminarCotizacionPermanente(id) {
     });
 }
 
+let dashboardIniciado = false;
 function renderDashboard() {
-    const mesFiltro = document.getElementById('dash-filtro-mes')?.value; 
+    const inputMes = document.getElementById('dash-filtro-mes');
+    const selAnio = document.getElementById('dash-filtro-anio');
+    // La primera vez se abre en el mes actual
+    if (!dashboardIniciado && inputMes) { if (!inputMes.value) inputMes.value = claveMesHaceN(0); dashboardIniciado = true; }
+    const mesFiltro = inputMes?.value; 
+    const anioFiltro = selAnio?.value || '';
     
     function getYearMonth(dateStr) {
         const p = dateStr.split('/');
@@ -6709,8 +6716,17 @@ function renderDashboard() {
     let fOrders = esAuditor ? orders.filter(o => o.type === 'CF') : orders;
     let fPerdidas = dbCotizacionesPerdidas || []; // Lemos la bolsa de estadísticas
     
-    if (mesFiltro) {
-        fOrders = orders.filter(o => getYearMonth(o.date) === mesFiltro);
+    // Lista de años disponibles para "Ver año completo"
+    if (selAnio) {
+        const anios = [...new Set(orders.map(o => claveMesPedido(o).slice(0, 4)))].filter(a => /^\d{4}$/.test(a)).sort().reverse();
+        selAnio.innerHTML = '<option value="">Ver año completo...</option>' + anios.map(a => `<option value="${a}" ${a === anioFiltro ? 'selected' : ''}>Año ${a}</option>`).join('');
+    }
+
+    if (anioFiltro) {
+        fOrders = fOrders.filter(o => claveMesPedido(o).startsWith(anioFiltro + '-'));
+        fPerdidas = fPerdidas.filter(q => claveMesPedido(q).startsWith(anioFiltro + '-'));
+    } else if (mesFiltro) {
+        fOrders = fOrders.filter(o => getYearMonth(o.date) === mesFiltro); // Respeta el filtro del auditor
         fPerdidas = fPerdidas.filter(q => getYearMonth(q.date) === mesFiltro);
     }
 
@@ -6880,12 +6896,32 @@ function renderDashboard() {
             else { container.innerHTML = rowsHtml; }
         }
 
+        // ===== COBROS: "MES ACTUAL + PENDIENTES" =====
+        let mesesVisiblesCobros = 1; // 1 = solo el mes actual (más los pendientes)
+        function claveMesFecha(s) { // "4/12/2026" -> "2026-12"
+            const p = String(s || '').split('/');
+            if (p.length !== 3) return '';
+            return `${p[2]}-${p[1].padStart(2, '0')}`;
+        }
+        function cobroPendiente(o) { // Saldo por cobrar, pagos sin verificar o pago rechazado
+            const saldoPendiente = (Number(o.saldo) || 0) > 0.009;
+            const sinVerificar = (o.pagos || []).some(p => !p.verificado);
+            return saldoPendiente || sinVerificar || !!o.pagoRechazado;
+        }
+        function cobroEnMesesVisibles(o) { // Pedido del período o con algún pago recibido en el período
+            const desde = claveMesHaceN(mesesVisiblesCobros - 1);
+            if (claveMesPedido(o) >= desde) return true;
+            return (o.pagos || []).some(p => claveMesFecha(p.fecha) >= desde);
+        }
+
         function renderTesoreria() {
             // Mostrar TODOS los pedidos confirmados (tengan pagos registrados o no)
             const esAuditor = currentUser && String(currentUser.email).toLowerCase() === 'administrador@plastensa.com';
-            const list = esAuditor ? orders.filter(o => o.type === 'CF') : [...orders];
+            const list = (esAuditor ? orders.filter(o => o.type === 'CF') : [...orders])
+                .filter(o => cobroEnMesesVisibles(o) || cobroPendiente(o)); // Mes actual + pendientes
+            const filaMas = filaCargarMesAnterior(mesesVisiblesCobros, 'mesesVisiblesCobros++; renderTesoreria();', 7);
             
-            if(list.length === 0) { document.getElementById('tesoreria-list').innerHTML = `<tr><td colspan="7" class="p-10 text-center font-bold text-slate-400 italic">No hay cobros ni créditos registrados</td></tr>`; return; }
+            if(list.length === 0) { document.getElementById('tesoreria-list').innerHTML = `<tr><td colspan="7" class="p-10 text-center font-bold text-slate-400 italic">No hay cobros en este período ni cobros pendientes</td></tr>` + filaMas; return; }
             
             // Ordenar: Los que tienen mayor deuda pendiente (saldo) salen primero arriba
             list.sort((a, b) => (b.saldo || 0) - (a.saldo || 0));
@@ -6931,7 +6967,7 @@ function renderDashboard() {
                    <td class="p-5 align-top text-left"><span class="px-2 py-1 rounded-lg text-[10px] font-black uppercase tracking-widest border ${statusColor}">${statusBadgeText}</span>${historialHtml}</td>
                     <td class="p-5 align-top text-right">${(o.saldo || 0) > 0 ? `<button onclick="openPaymentModal('${o.id}', true)" class="bg-slate-900 text-white px-4 py-2 rounded-lg text-xs font-black shadow-md hover:bg-slate-800 flex items-center justify-center gap-1 ml-auto"><i data-lucide="plus-circle" class="w-3 h-3"></i> ABONAR</button>` : `<div class="w-full flex justify-end"><i data-lucide="check-circle" class="w-6 h-6 text-green-500"></i></div>`}</td>
                 </tr>`;
-            }).join('');
+            }).join('') + filaMas;
             
             if(window.lucide) lucide.createIcons();
         }
