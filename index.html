@@ -2388,28 +2388,8 @@
                         </div>
                     </div>
 
-                    <div class="grid lg:grid-cols-2 gap-6">
-                        <div class="bg-white rounded-[32px] border border-slate-200 shadow-sm overflow-hidden flex flex-col">
-                            <div class="p-6 border-b border-slate-100 flex justify-between items-center bg-slate-900 text-white">
-                                <div class="flex items-center gap-2">
-                                    <button onclick="toggleSeccion('tabla-liq-mensual', 'icon-liq-mensual')" class="text-slate-400 hover:text-yellow-400 transition-colors"><i id="icon-liq-mensual" data-lucide="chevron-up" class="w-5 h-5"></i></button>
-                                    <h3 class="font-black uppercase text-sm flex items-center gap-2"><i data-lucide="users" class="text-yellow-400"></i> Liquidación Mensual Choferes</h3>
-                                </div>
-                                <div class="flex gap-2">
-                                    <input type="month" id="filtro-mes-transporte" onchange="renderTransporte()" class="bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 text-xs font-bold outline-none">
-                                    <button onclick="exportarLiquidacionCSV()" class="bg-yellow-500 text-slate-900 px-3 py-1 rounded-lg text-[10px] font-black uppercase shadow-sm hover:bg-yellow-400"><i data-lucide="download" class="w-3 h-3 inline"></i> CSV</button>
-                                </div>
-                            </div>
-                            <div id="tabla-liq-mensual" class="p-0 overflow-x-auto transition-all duration-300">
-                                <table class="w-full text-left text-xs whitespace-nowrap">
-                                    <thead class="bg-slate-50 border-b border-slate-100 text-[10px] font-black text-slate-400 uppercase tracking-widest">
-                                        <tr><th class="p-4">Chofer</th><th class="p-4 text-center">Viajes</th><th class="p-4 text-right">M³ Movidos</th><th class="p-4 text-right text-yellow-600 bg-yellow-50">Total a Pagar (Bs)</th></tr>
-                                    </thead>
-                                    <tbody id="transporte-liquid-body" class="divide-y divide-slate-50"></tbody>
-                                </table>
-                            </div>
-                        </div>
-
+                    <div class="grid grid-cols-1 gap-6">
+                        <!-- (Se quitó la tarjeta "Liquidación Mensual Choferes") -->
                         <div class="bg-white rounded-[32px] border border-slate-200 shadow-sm overflow-hidden flex flex-col">
                             <div class="p-6 border-b border-slate-100 flex justify-between items-start">
                                 <div class="flex items-start gap-2">
@@ -6258,7 +6238,7 @@ function renderSalidasEPS() {
     // CORRECCIÓN: Si el filtro está en blanco, se asume 'ALL' por defecto para que no esconda los datos
     const vM = (sM && sM.value) ? sM.value : 'ALL'; 
     const vV = (sV && sV.value) ? sV.value : 'ALL';
-    if(sM) sM.innerHTML = `<option value="ALL">Todos los meses</option>` + Array.from(meses).sort().reverse().map(m => `<option value="${m}" ${vM===m?'selected':''}>${m}</option>`).join('');
+    if(sM) sM.innerHTML = `<option value="ALL">Mes actual + pendientes</option><option value="HISTORIAL" ${vM==='HISTORIAL'?'selected':''}>Todo el historial</option>` + Array.from(meses).sort().reverse().map(m => `<option value="${m}" ${vM===m?'selected':''}>${m}</option>`).join('');
     if(sV) sV.innerHTML = `<option value="ALL">Todos los vendedores</option>` + Array.from(vends).sort().map(v => `<option value="${v}" ${vV===v?'selected':''}>${v}</option>`).join('');
 
     let h = ''; let tM3 = 0; let tBs = 0;
@@ -6266,8 +6246,10 @@ function renderSalidasEPS() {
     orders.filter(o => {
         if (esAuditor && o.type !== 'CF') return false; // ESCUDO FANTASMA
         let mM = true; let mV = true;
-        if(vM !== 'ALL') { const p = o.date.split('/'); if(p.length===3 && `${p[1].padStart(2,'0')}/${p[2]}`!==vM) mM=false; else if(p.length!==3) mM=false; }
+        if(vM !== 'ALL' && vM !== 'HISTORIAL') { const p = o.date.split('/'); if(p.length===3 && `${p[1].padStart(2,'0')}/${p[2]}`!==vM) mM=false; else if(p.length!==3) mM=false; }
         if(vV !== 'ALL' && o.vendedorInterno !== vV) mV = false;
+        // Vista por defecto: meses cargados + pedidos con material pendiente de despacho
+        if (vM === 'ALL' && claveMesPedido(o) < claveMesHaceN(mesesVisiblesSalidas - 1) && !pedidoConDespachoPendiente(o)) return false;
         return mM && mV;
     }).forEach(o => {
         if(o.items) o.items.forEach((it, idx) => {
@@ -6280,7 +6262,8 @@ function renderSalidasEPS() {
     const tvd = document.getElementById('salidas-total-vol'); const apd = document.getElementById('salidas-avg-price');
     if(tvd) tvd.innerText = `${tM3.toFixed(2)} M3`;
     if(apd) apd.innerText = `Bs ${tM3 > 0 ? (tBs / tM3).toFixed(2) : '0.00'}`;
-    tbody.innerHTML = h || '<tr><td colspan="12" class="p-10 text-center font-bold text-slate-300 italic">No hay registros.</td></tr>';
+    tbody.innerHTML = (h || '<tr><td colspan="12" class="p-10 text-center font-bold text-slate-300 italic">No hay registros.</td></tr>')
+        + (vM === 'ALL' ? filaCargarMesAnteriorLista(orders.map(o => claveMesPedido(o)), mesesVisiblesSalidas, 'mesesVisiblesSalidas++; renderSalidasEPS();', 12) : '');
 }
 
 
@@ -6859,7 +6842,7 @@ function renderDashboard() {
     orders.forEach(o => {
         if (esAuditor && o.type !== 'CF') return; // ESCUDO FANTASMA
         if(o.pagos && o.pagos.length > 0) {
-                    o.pagos.filter(p => p.verificado).forEach(p => {
+                    o.pagos.filter(p => p.verificado && claveMesTexto(p.fecha) >= claveMesHaceN(mesesVisiblesPagos - 1)).forEach(p => { // Solo meses visibles
                         let bnb = (p.cuenta && p.cuenta.includes('BNB')) ? p.monto : 0; 
                         let caja = (p.cuenta && p.cuenta.includes('CAJA')) ? p.monto : 0; 
                         let union = (p.cuenta && p.cuenta.includes('UNION')) ? p.monto : 0; 
@@ -6879,8 +6862,12 @@ function renderDashboard() {
                     });
                 }
             });
-            if(rowsHtml === '') { container.innerHTML = `<tr><td colspan="8" class="p-10 text-center font-bold text-slate-300 italic">No hay pagos verificados para mostrar</td></tr>`; } 
-            else { container.innerHTML = rowsHtml; }
+            // Botón para ver meses anteriores
+            const clavesPagos = [];
+            orders.forEach(o => (o.pagos || []).forEach(p => { if (p.verificado) clavesPagos.push(claveMesTexto(p.fecha)); }));
+            const filaMasPagos = filaCargarMesAnteriorLista(clavesPagos, mesesVisiblesPagos, 'mesesVisiblesPagos++; renderHistorialAdmin();', 8);
+            if(rowsHtml === '') { container.innerHTML = `<tr><td colspan="8" class="p-10 text-center font-bold text-slate-300 italic">No hay pagos verificados en este período</td></tr>` + filaMasPagos; }
+            else { container.innerHTML = rowsHtml + filaMasPagos; }
         }
 
         // ===== COBROS: "MES ACTUAL + PENDIENTES" =====
@@ -6973,6 +6960,30 @@ function claveMesHaceN(n) { // n = 0 es el mes actual, 1 el anterior, etc.
     const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - n);
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
+// Ventanas de meses de los módulos de Finanzas y Logística
+let mesesVisiblesSalidas = 1, mesesVisiblesPagos = 1, mesesVisiblesFacturas = 1;
+let mesesVisiblesBolsillos = 1, mesesVisiblesLiquidaciones = 1, mesesVisiblesBitacora = 1;
+let dbDespachosHistorial = null; // Viajes antiguos, descargados solo cuando el usuario lo pide
+
+function claveMesTimestamp(ts) { // 1733300000000 -> "2026-12"
+    const d = new Date(Number(ts));
+    if (isNaN(d.getTime())) return '';
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+function claveMesTexto(s) { // "25/5/2026, 10:30:00" o "25/5/2026" -> "2026-05"
+    const p = String(s || '').split(',')[0].trim().split('/');
+    if (p.length !== 3) return '';
+    return `${p[2]}-${p[1].padStart(2, '0')}`;
+}
+// Fila con botón "Cargar mes anterior" a partir de una lista de meses ("2026-11", ...)
+function filaCargarMesAnteriorLista(claves, meses, accionJs, columnas) {
+    const desde = claveMesHaceN(meses - 1);
+    const hayMas = claves.some(k => k && k < desde);
+    if (!hayMas) return `<tr><td colspan="${columnas}" style="padding:16px;text-align:center;font-size:11px;font-weight:700;color:#94a3b8;">No hay registros más antiguos.</td></tr>`;
+    const [anio, mes] = claveMesHaceN(meses).split('-');
+    return `<tr><td colspan="${columnas}" style="padding:16px;text-align:center;"><button onclick="${accionJs}" style="background:#1e293b;color:#fff;border:none;padding:12px 24px;border-radius:12px;font-weight:900;font-size:12px;letter-spacing:.08em;text-transform:uppercase;cursor:pointer;">⬇️ Cargar mes anterior (${mes}/${anio})</button></td></tr>`;
+}
+
 function pedidoAnulado(o) { return o.status === 'ANULADO' || o.status === 'PERDIDA'; }
 function pedidoConDespachoPendiente(o) {
     if (pedidoAnulado(o)) return false;
@@ -7603,51 +7614,16 @@ function exportarDespachosCSV() {
 }
 
 function renderTransporte() {
-    const tbodyLiq = document.getElementById('transporte-liquid-body');
     const tbodyBol = document.getElementById('transporte-bolsillos-body');
-    if(!tbodyLiq || !tbodyBol) return;
-
-    // 1. Liquidación de Choferes
-    const mesFiltro = document.getElementById('filtro-mes-transporte').value; // Ej: "2026-05"
-    let despachosChoferes = dbDespachos;
-    
-    if(mesFiltro) {
-        const [year, month] = mesFiltro.split('-');
-        despachosChoferes = dbDespachos.filter(t => {
-            const f = t.fecha.split(',')[0]; // "25/5/2026"
-            const [d, m, y] = f.split('/');
-            return (m.padStart(2,'0') === month && y === year);
-        });
-    }
-
-    const consolidado = {};
-    despachosChoferes.forEach(t => {
-        if(t.conductor === 'Cliente (Recojo en Planta)') return; // No se liquida al cliente, pero SÍ al Externo
-        if(!consolidado[t.conductor]) consolidado[t.conductor] = { viajes: 0, m3: 0, pago: 0 };
-        consolidado[t.conductor].viajes += 1;
-        consolidado[t.conductor].m3 += t.volM3;
-        consolidado[t.conductor].pago += (t.pagoChoferGenerado || 0);
-    });
-
-    if(Object.keys(consolidado).length === 0) {
-        tbodyLiq.innerHTML = `<tr><td colspan="4" class="p-6 text-center text-slate-400 font-bold italic">No hay fletes registrados este mes.</td></tr>`;
-    } else {
-        tbodyLiq.innerHTML = Object.keys(consolidado).map(conductor => {
-            const data = consolidado[conductor];
-            return `
-            <tr class="hover:bg-slate-50 transition-colors border-b border-slate-100">
-                <td class="p-4 font-black text-slate-800">${conductor}</td>
-                <td class="p-4 text-center font-bold text-slate-500">${data.viajes}</td>
-                <td class="p-4 text-right font-black text-blue-600">${data.m3.toFixed(2)} M³</td>
-                <td class="p-4 text-right font-black text-yellow-600 bg-yellow-50/50 text-base">Bs ${data.pago.toFixed(2)}</td>
-            </tr>`;
-        }).join('');
-    }
+    if(!tbodyBol) return;
+    // (La tarjeta "Liquidación Mensual Choferes" fue retirada)
 
     // 2. Control de Bolsillos (Pedidos con transporte cobrado > 0)
-    const ordenesConFlete = orders.filter(o => o.trans > 0).slice(0, 50); // Muestra los últimos 50
+    const desdeMesBol = claveMesHaceN(mesesVisiblesBolsillos - 1);
+    const ordenesConFlete = orders.filter(o => o.trans > 0 && claveMesPedido(o) >= desdeMesBol); // Solo meses visibles
+    const filaMasBol = filaCargarMesAnteriorLista(orders.filter(o => o.trans > 0).map(o => claveMesPedido(o)), mesesVisiblesBolsillos, 'mesesVisiblesBolsillos++; renderTransporte();', 4);
     if(ordenesConFlete.length === 0) {
-        tbodyBol.innerHTML = `<tr><td colspan="4" class="p-6 text-center text-slate-400 font-bold italic">No hay pedidos con cobro de transporte en cotización.</td></tr>`;
+        tbodyBol.innerHTML = `<tr><td colspan="4" class="p-6 text-center text-slate-400 font-bold italic">No hay pedidos con cobro de transporte en este período.</td></tr>` + filaMasBol;
     } else {
         tbodyBol.innerHTML = ordenesConFlete.map(o => {
             const gastado = dbDespachos.filter(t => t.orderId === o.id).reduce((sum, t) => sum + (t.pagoChoferGenerado || 0), 0);
@@ -7660,7 +7636,7 @@ function renderTransporte() {
                 <td class="p-4 text-right font-black text-orange-500">Bs ${gastado.toFixed(2)}</td>
                 <td class="p-4 text-right font-black ${colorSaldo}">Bs ${saldo.toFixed(2)}</td>
             </tr>`;
-        }).join('');
+        }).join('') + filaMasBol;
     }
 }
 
@@ -7676,7 +7652,19 @@ function renderTransporteDetail() {
     let timeDesde = desde ? new Date(desde + "T00:00:00").getTime() : 0;
     let timeHasta = hasta ? new Date(hasta + "T23:59:59").getTime() : Infinity;
 
-    const filtrados = dbDespachos.filter(t => {
+    // Sin filtros: solo meses visibles. Con filtros: todos los viajes cargados (y los antiguos si se pidieron)
+    const hayFiltrosBit = !!(desde || hasta || search || (chofer && chofer !== 'ALL'));
+    const fuenteViajes = (hayFiltrosBit && dbDespachosHistorial) ? dbDespachosHistorial : dbDespachos;
+    const desdeMesBit = claveMesHaceN(mesesVisiblesBitacora - 1);
+    let filaExtraBit = '';
+    if (!hayFiltrosBit) {
+        filaExtraBit = filaCargarMesAnteriorLista(dbDespachos.map(t => claveMesTexto(t.fecha)), mesesVisiblesBitacora, 'mesesVisiblesBitacora++; renderTransporteDetail();', 8);
+    } else if (!dbDespachosHistorial && dbDespachos.length >= 1000) {
+        filaExtraBit = `<tr><td colspan="8" style="padding:16px;text-align:center;"><button onclick="cargarViajesAntiguos()" style="background:#1e293b;color:#fff;border:none;padding:12px 24px;border-radius:12px;font-weight:900;font-size:12px;letter-spacing:.08em;text-transform:uppercase;cursor:pointer;">🔎 Buscar también en viajes antiguos</button></td></tr>`;
+    }
+
+    const filtrados = fuenteViajes.filter(t => {
+        if (!hayFiltrosBit && claveMesTexto(t.fecha) < desdeMesBit) return false;
         let tTime = new Date(t.fecha.split(',')[0].split('/').reverse().join('-')).getTime();
         if(isNaN(tTime)) tTime = new Date(t.fecha.split(',')[0]).getTime();
         
@@ -7695,7 +7683,7 @@ function renderTransporteDetail() {
     });
 
     if(filtrados.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="8" class="p-8 text-center text-slate-400 italic font-bold">No hay viajes encontrados.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="8" class="p-8 text-center text-slate-400 italic font-bold">No hay viajes encontrados.</td></tr>` + filaExtraBit;
         return;
     }
 
@@ -7729,9 +7717,24 @@ function renderTransporteDetail() {
             <td class="p-4 text-right font-black text-slate-400">Bs ${precioPorM3.toFixed(2)}</td>
             <td class="p-4 text-right font-black text-yellow-600 bg-yellow-50 text-base">Bs ${totalPagar.toFixed(2)}</td>
         </tr>`;
-    }).join('');
+    }).join('') + filaExtraBit;
     
     if(window.lucide) lucide.createIcons();
+}
+
+// Descarga TODOS los viajes (solo cuando el usuario lo pide, para buscar en el historial completo)
+async function cargarViajesAntiguos() {
+    try {
+        showToast('🔎 Descargando viajes antiguos...');
+        const snap = await db.collection("despachos_tickets").get();
+        const todos = []; snap.forEach(d => todos.push(d.data()));
+        dbDespachosHistorial = todos.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+        showToast(`✅ ${todos.length} viajes disponibles para la búsqueda.`);
+        renderTransporteDetail();
+    } catch (err) {
+        console.error('Error al descargar viajes antiguos:', err);
+        alert('❌ No se pudieron descargar los viajes antiguos. Revise su conexión.');
+    }
 }
 
 function exportarTransporteDetalleCSV() {
@@ -12346,12 +12349,15 @@ function renderLiquidaciones() {
     const tbody = document.getElementById('transporte-liq-generadas-body');
     if(!tbody) return;
 
-    if (dbLiquidaciones.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="6" class="p-6 text-center text-slate-400 font-bold italic">No hay liquidaciones generadas.</td></tr>`;
+    const desdeMesLiq = claveMesHaceN(mesesVisiblesLiquidaciones - 1);
+    const liqVisibles = dbLiquidaciones.filter(l => claveMesTimestamp(l.id) >= desdeMesLiq || l.estado === 'PENDIENTE'); // Meses visibles + pendientes de pago
+    const filaMasLiq = filaCargarMesAnteriorLista(dbLiquidaciones.map(l => claveMesTimestamp(l.id)), mesesVisiblesLiquidaciones, 'mesesVisiblesLiquidaciones++; renderLiquidaciones();', 6);
+    if (liqVisibles.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="6" class="p-6 text-center text-slate-400 font-bold italic">No hay liquidaciones en este período.</td></tr>` + filaMasLiq;
         return;
     }
 
-    tbody.innerHTML = dbLiquidaciones.map(l => {
+    tbody.innerHTML = liqVisibles.map(l => {
         const colorEstado = l.estado === 'PAGADO' ? 'bg-green-100 text-green-700 border-green-200' : 'bg-orange-100 text-orange-700 border-orange-200';
         const iconoEstado = l.estado === 'PAGADO' ? 'check-circle' : 'clock';
         
@@ -12369,7 +12375,7 @@ function renderLiquidaciones() {
                 </div>
             </td>
         </tr>`;
-    }).join('');
+    }).join('') + filaMasLiq;
     if(window.lucide) lucide.createIcons();
 }
 
@@ -15819,15 +15825,17 @@ function renderFacturasAdmin() {
 
     const term = searchInput ? searchInput.value.toLowerCase() : '';
 
+    const desdeMesFact = claveMesHaceN(mesesVisiblesFacturas - 1);
     const filtrados = dbFacturas.filter(f => {
-        if(!term) return true;
+        if(!term) return claveMesTimestamp(f.timestamp) >= desdeMesFact; // Sin búsqueda: solo meses visibles
         return (f.numeroFactura && String(f.numeroFactura).includes(term)) ||
                (f.nit && String(f.nit).includes(term)) ||
                (f.razonSocial && f.razonSocial.toLowerCase().includes(term));
     });
 
     if(filtrados.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="7" class="p-10 text-center text-slate-400 font-bold italic">No hay facturas registradas.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="7" class="p-10 text-center text-slate-400 font-bold italic">No hay facturas en este período.</td></tr>`
+            + (!term ? filaCargarMesAnteriorLista(dbFacturas.map(x => claveMesTimestamp(x.timestamp)), mesesVisiblesFacturas, 'mesesVisiblesFacturas++; renderFacturasAdmin();', 7) : '');
         return;
     }
 
@@ -15871,7 +15879,7 @@ function renderFacturasAdmin() {
                 </div>
             </td>
         </tr>`;
-    }).join('');
+    }).join('') + (!term ? filaCargarMesAnteriorLista(dbFacturas.map(x => claveMesTimestamp(x.timestamp)), mesesVisiblesFacturas, 'mesesVisiblesFacturas++; renderFacturasAdmin();', 7) : '');
 
     if(window.lucide) lucide.createIcons();
 }
