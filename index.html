@@ -2081,7 +2081,7 @@
                         </div>
                         <div class="w-full md:w-auto">
                             <select id="dash-filtro-anio" onchange="document.getElementById('dash-filtro-mes').value=''; renderDashboard()" class="w-full md:w-auto mb-2 md:mb-0 md:mr-2 px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-700 outline-none shadow-sm text-sm"><option value="">Ver año completo...</option></select>
-                            <input type="month" id="dash-filtro-mes" onchange="document.getElementById('dash-filtro-anio').value=''; renderDashboard()" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-700 outline-none focus:ring-2 focus:ring-indigo-500 shadow-sm text-sm">
+                            <select id="dash-filtro-mes" onchange="document.getElementById('dash-filtro-anio').value=''; renderDashboard()" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-700 outline-none focus:ring-2 focus:ring-indigo-500 shadow-sm text-sm"></select>
                         </div>
                     </div>
 
@@ -2632,6 +2632,9 @@
                 <span id="caja-zoom-nivel" class="text-[10px] font-black w-10 text-center text-slate-600">100%</span>
                 <button onclick="cambiarZoomCaja(0.1)" class="p-1 hover:text-blue-600 text-slate-500 transition-colors" title="Acercar"><i data-lucide="zoom-in" class="w-4 h-4"></i></button>
             </div>
+            <span id="caja-info-cierre" class="text-[10px] font-black text-slate-500 uppercase tracking-widest mt-3 px-2">Sin cierres</span>
+            <button id="btn-cerrar-mes-caja" onclick="cerrarMesCaja()" class="bg-slate-800 text-white px-4 py-2 mt-3 rounded-xl font-bold uppercase text-xs hover:bg-slate-700 transition-colors flex items-center gap-1 shadow-md">🔒 CERRAR MES</button>
+            <button id="btn-reabrir-mes-caja" onclick="reabrirUltimoMesCaja()" class="bg-slate-200 text-slate-700 px-4 py-2 mt-3 rounded-xl font-bold uppercase text-xs hover:bg-slate-300 transition-colors flex items-center gap-1 shadow-sm">↩️ REABRIR</button>
             <button onclick="openSaldoInicialCaja()" class="bg-indigo-600 text-white px-4 py-2 mt-3 rounded-xl font-bold uppercase text-xs hover:bg-indigo-700 transition-colors flex items-center gap-1 shadow-md">
                 <i data-lucide="wallet" class="w-4 h-4"></i> SALDO INICIAL
             </button>
@@ -4073,6 +4076,13 @@ function iniciarRadar(userEmail) {
         dbClients = temp;
         if(currentUser) renderClientes();
     });
+
+    // CIERRES MENSUALES DE CAJA (solo los ven quienes tienen acceso a la caja)
+    db.collection("caja_cierres").onSnapshot((snapshot) => {
+        const temp = []; snapshot.forEach(d => temp.push(d.data()));
+        dbCierresCaja = temp.filter(c => c && c.mes).sort((a, b) => a.mes.localeCompare(b.mes));
+        if (currentUser && pestanaActiva === 'caja-general') renderCajaGeneral();
+    }, (error) => console.warn("Cierres de caja sin acceso:", error.code));
 
     db.collection("caja_general").orderBy("id", "desc").onSnapshot((snapshot) => {
         let temp = [];
@@ -6671,10 +6681,14 @@ let dashboardIniciado = false;
 function renderDashboard() {
     const inputMes = document.getElementById('dash-filtro-mes');
     const selAnio = document.getElementById('dash-filtro-anio');
-    // La primera vez se abre en el mes actual
-    if (!dashboardIniciado && inputMes) { if (!inputMes.value) inputMes.value = claveMesHaceN(0); dashboardIniciado = true; }
-    const mesFiltro = inputMes?.value; 
+    let mesFiltro = inputMes ? inputMes.value : '';
+    if (!dashboardIniciado) { mesFiltro = claveMesHaceN(0); dashboardIniciado = true; } // La primera vez se abre en el mes actual
     const anioFiltro = selAnio?.value || '';
+    if (inputMes) { // Lista desplegable de meses
+        const mesesDash = [...new Set([claveMesHaceN(0), ...orders.map(o => claveMesPedido(o)), ...(dbCotizacionesPerdidas || []).map(q => claveMesPedido(q))])].filter(k => /^\d{4}-\d{2}$/.test(k)).sort().reverse();
+        inputMes.innerHTML = '<option value="">Elegir mes...</option>' + mesesDash.map(k => `<option value="${k}" ${k === mesFiltro ? 'selected' : ''}>${nombreMesLargo(k)}</option>`).join('');
+        inputMes.value = mesFiltro;
+    }
     
     function getYearMonth(dateStr) {
         const p = dateStr.split('/');
@@ -6689,10 +6703,13 @@ function renderDashboard() {
     // Lista de años disponibles para "Ver año completo"
     if (selAnio) {
         const anios = [...new Set(orders.map(o => claveMesPedido(o).slice(0, 4)))].filter(a => /^\d{4}$/.test(a)).sort().reverse();
-        selAnio.innerHTML = '<option value="">Ver año completo...</option>' + anios.map(a => `<option value="${a}" ${a === anioFiltro ? 'selected' : ''}>Año ${a}</option>`).join('');
+        selAnio.innerHTML = '<option value="">Ver año completo...</option>' + anios.map(a => `<option value="${a}" ${a === anioFiltro ? 'selected' : ''}>Año ${a}</option>`).join('')
+            + `<option value="TODO" ${anioFiltro === 'TODO' ? 'selected' : ''}>Todo el historial</option>`;
     }
 
-    if (anioFiltro) {
+    if (anioFiltro === 'TODO') {
+        // Todo el historial: sin filtro de fecha
+    } else if (anioFiltro) {
         fOrders = fOrders.filter(o => claveMesPedido(o).startsWith(anioFiltro + '-'));
         fPerdidas = fPerdidas.filter(q => claveMesPedido(q).startsWith(anioFiltro + '-'));
     } else if (mesFiltro) {
@@ -10899,6 +10916,13 @@ function anularPedido(id) {
         return;
     }
 
+    // Pagos verificados que pertenecen a meses ya cerrados en caja
+    const pagosEnMesCerrado = (o && o.pagos ? o.pagos : []).filter(p => p.verificado && mesCerradoCaja(claveMesCaja(p.fecha)));
+    if (pagosEnMesCerrado.length > 0) {
+        const totalDev = pagosEnMesCerrado.reduce((t, p) => t + (parseFloat(p.monto) || 0), 0);
+        if (!confirm(`ℹ️ Este pedido tiene pagos de meses ya CERRADOS en caja (Bs ${totalDev.toFixed(2)}).\n\nAl anularlo, el ERP registrará automáticamente un EGRESO de devolución con fecha de hoy, desde la misma cuenta, para no alterar los meses cerrados.\n\n¿Desea continuar?`)) return;
+    }
+
     if (!confirm(`⚠️ ATENCIÓN ADMINISTRADOR:\n\n¿Estás completamente seguro de ANULAR y borrar el pedido ${id}?\n\nEsta acción eliminará el pedido de Ventas, vaciará los cortes programados en Producción, y borrará los ingresos asociados en Tesorería.\n\nEsta acción es IRREVERSIBLE.`)) {
         return;
     }
@@ -10918,6 +10942,16 @@ function anularPedido(id) {
             dbMovimientosCaja = dbMovimientosCaja.filter(m => {
                 const dStr = (m.desc || '').toUpperCase();
                 return !dStr.includes(String(id).toUpperCase());
+            });
+        }
+
+        // Devolución automática de pagos de meses cerrados
+        if (pagosEnMesCerrado.length > 0) {
+            const hoyDev = new Date();
+            const fechaHoyDev = `${hoyDev.getDate()}/${hoyDev.getMonth() + 1}/${hoyDev.getFullYear()}`;
+            pagosEnMesCerrado.forEach((p, i) => {
+                const movDev = { id: Date.now() + i, fecha: fechaHoyDev, monto: parseFloat(p.monto) || 0, desc: `DEVOLUCIÓN – ANULACIÓN ${id} (${o.client})`, categoria: '↩️ Devolución por anulación', salida: p.cuenta, entrada: '' };
+                db.collection("caja_general").doc(String(movDev.id)).set(movDev);
             });
         }
 
@@ -11047,6 +11081,145 @@ var movimientosCajaExport = []; // Variable global para guardar lo que se ve en 
 var cajaSortOrder = 'DESC'; // Mantiene el orden preferido por el usuario
 let cajaCuentaFiltro = 'ALL'; // NUEVO: Mantiene en memoria el banco seleccionado
 
+// ==========================================
+// CIERRE MENSUAL DE CAJA
+// Saldo actual = saldo del último cierre + movimientos posteriores.
+// Los meses cerrados no se pueden modificar.
+// ==========================================
+let dbCierresCaja = [];        // [{ mes: "2026-11", saldos: {...}, fechaCierre, usuario }]
+let mesesVisiblesCaja = 1;     // 1 = solo el mes en curso en la tabla
+const SALDOS_CAJA_VACIOS = { bnb: 0, union: 0, bisa: 0, mercantil: 0, caja: 0, cajausd: 0, bisausd: 0, towerbank: 0 };
+const NOMBRES_CUENTAS_CAJA = [
+    ['bnb', 'BNB', 'Bs'], ['union', 'UNIÓN', 'Bs'], ['bisa', 'BISA', 'Bs'], ['mercantil', 'MERCANTIL', 'Bs'],
+    ['caja', 'CAJA PLASTENSA', 'Bs'], ['cajausd', 'CAJA DÓLARES', '$'], ['bisausd', 'BISA USDT', '$'], ['towerbank', 'TOWERBANK', '$']
+];
+const NOMBRES_MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+
+function nombreMesLargo(clave) { // "2026-11" -> "Noviembre 2026"
+    const [a, m] = String(clave).split('-');
+    return (NOMBRES_MESES[parseInt(m, 10) - 1] || clave) + ' ' + (a || '');
+}
+function claveMesCaja(fecha) { // Acepta "30/11/2026" y "2026-11-30"; devuelve "2026-11"
+    const f = String(fecha || '');
+    if (f.includes('-')) { const p = f.split('-'); return p.length === 3 ? `${p[0]}-${p[1].padStart(2, '0')}` : ''; }
+    const p = f.split('/');
+    return p.length === 3 ? `${p[2]}-${p[1].padStart(2, '0')}` : '';
+}
+function mesSiguiente(clave) {
+    const [a, m] = clave.split('-').map(Number);
+    const d = new Date(a, m, 1); // m ya es "mes siguiente" porque enero = 0
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+function ultimoCierreCaja() { return dbCierresCaja.length ? dbCierresCaja[dbCierresCaja.length - 1] : null; }
+function mesCerradoCaja(clave) { const u = ultimoCierreCaja(); return !!u && !!clave && clave <= u.mes; }
+function esAuditorCaja() { return currentUser && String(currentUser.email).toLowerCase() === 'administrador@plastensa.com'; }
+
+function aplicarMovimientoASaldos(s, m) { // Misma lógica de cuentas que usa la pantalla de caja
+    const acc = String(m.cuenta || '').toUpperCase();
+    const v = m.tipo === 'INGRESO' ? (parseFloat(m.monto) || 0) : -(parseFloat(m.monto) || 0);
+    if (acc.includes('BNB')) s.bnb += v;
+    else if (acc.includes('UNION')) s.union += v;
+    else if (acc.includes('MERCANTIL')) s.mercantil += v;
+    else if (acc.includes('BISA USDT')) s.bisausd += v;
+    else if (acc.includes('BISA')) s.bisa += v;
+    else if (acc.includes('DOLARES')) s.cajausd += v;
+    else if (acc.includes('CAJA')) s.caja += v;
+    else if (acc.includes('TOWERBANK')) s.towerbank += v;
+}
+
+// Saldos reales para las tarjetas (no dependen de los filtros de la pantalla)
+function calcularSaldosRealesCaja(movs, esAuditor) {
+    const u = esAuditor ? null : ultimoCierreCaja(); // El auditor ve su vista filtrada, calculada como siempre
+    const s = u ? { ...SALDOS_CAJA_VACIOS, ...u.saldos } : { ...SALDOS_CAJA_VACIOS };
+    movs.forEach(m => { if (u && !(claveMesCaja(m.fecha) > u.mes)) return; aplicarMovimientoASaldos(s, m); });
+    return s;
+}
+
+// Todos los movimientos de caja (cobros verificados + movimientos registrados), sin filtros
+function construirMovimientosCajaCompletos(listaMovsCaja) {
+    const movs = [];
+    orders.forEach(o => {
+        (o.pagos || []).filter(p => p.verificado).forEach(p => movs.push({ fecha: p.fecha, monto: parseFloat(p.monto), cuenta: p.cuenta, tipo: 'INGRESO' }));
+    });
+    listaMovsCaja.forEach(m => {
+        if (m.salida) movs.push({ fecha: m.fecha, monto: parseFloat(m.monto), cuenta: m.salida, tipo: 'EGRESO' });
+        if (m.entrada) movs.push({ fecha: m.fecha, monto: parseFloat(m.monto), cuenta: m.entrada, tipo: 'INGRESO' });
+    });
+    return movs;
+}
+
+async function cerrarMesCaja() {
+    if (!currentUser || currentUser.role !== 'ADMIN' || esAuditorCaja()) return alert("⛔ Solo el administrador puede cerrar meses de caja.");
+    if (!pedidosSincronizados) return alert("⏳ Espere a que termine la sincronización con la nube e intente de nuevo.");
+    try {
+        // Datos frescos desde la nube (no desde la memoria del equipo)
+        const snapCierres = await db.collection("caja_cierres").get({ source: 'server' });
+        const cierres = []; snapCierres.forEach(d => cierres.push(d.data()));
+        cierres.sort((a, b) => a.mes.localeCompare(b.mes));
+        const u = cierres.length ? cierres[cierres.length - 1] : null;
+        const mes = u ? mesSiguiente(u.mes) : claveMesHaceN(1); // Primer cierre: el mes anterior al actual
+        if (mes >= claveMesHaceN(0)) return alert(`ℹ️ Todavía no se puede cerrar ${nombreMesLargo(mes)}: el mes aún no terminó.`);
+
+        // Regla: ningún pago pendiente de verificar en Tesorería con fecha hasta el fin del mes
+        const pendientes = [];
+        orders.forEach(o => (o.pagos || []).forEach(p => {
+            const k = claveMesCaja(p.fecha);
+            if (!p.verificado && k && k <= mes) pendientes.push(`• ${o.id} – ${o.client}: Bs ${(parseFloat(p.monto) || 0).toFixed(2)} (${p.fecha})`);
+        }));
+        if (pendientes.length > 0) {
+            return alert(`⛔ No se puede cerrar ${nombreMesLargo(mes)}.\n\nHay ${pendientes.length} pago(s) sin verificar en Tesorería:\n\n${pendientes.slice(0, 15).join('\n')}${pendientes.length > 15 ? '\n...' : ''}\n\nVerifíquelos o recháchelos y vuelva a intentar.`);
+        }
+
+        // Saldos al último día del mes: cierre anterior + movimientos hasta ese mes
+        const snapCaja = await db.collection("caja_general").get({ source: 'server' });
+        const movsCaja = []; snapCaja.forEach(d => movsCaja.push(d.data()));
+        const s = u ? { ...SALDOS_CAJA_VACIOS, ...u.saldos } : { ...SALDOS_CAJA_VACIOS };
+        let cantidad = 0;
+        construirMovimientosCajaCompletos(movsCaja).forEach(m => {
+            const k = claveMesCaja(m.fecha);
+            if (u && !(k > u.mes)) return; // Ya incluido en el cierre anterior
+            if (k > mes) return;            // Posterior al mes que se cierra
+            aplicarMovimientoASaldos(s, m); cantidad++;
+        });
+        NOMBRES_CUENTAS_CAJA.forEach(([k]) => { s[k] = Math.round(s[k] * 100) / 100; });
+
+        const resumen = NOMBRES_CUENTAS_CAJA.map(([k, nombre, mon]) => `${nombre}: ${mon} ${s[k].toFixed(2)}`).join('\n');
+        if (!confirm(`🔒 CERRAR ${nombreMesLargo(mes).toUpperCase()}\n\nSaldos al último día del mes:\n\n${resumen}\n\n¿Coinciden con sus extractos bancarios y la caja física?\n\nAl confirmar, ${nombreMesLargo(mes)} quedará BLOQUEADO: no se podrán registrar ni eliminar movimientos con fecha de ese mes.`)) return;
+
+        await db.collection("caja_cierres").doc(mes).set({
+            mes: mes, saldos: s, movimientosIncluidos: cantidad,
+            fechaCierre: new Date().toLocaleString(), usuario: currentUser.name || currentUser.email
+        });
+        showToast(`🔒 ${nombreMesLargo(mes)} cerrado correctamente.`);
+    } catch (err) {
+        console.error("Error al cerrar el mes de caja:", err);
+        if (err && err.code === 'permission-denied') alert("⛔ Firebase no permitió guardar el cierre.\n\nRevise que las reglas de Firestore incluyan la colección 'caja_cierres' para el equipo de caja.");
+        else alert("❌ No se pudo cerrar el mes. Revise su conexión a internet e intente de nuevo.");
+    }
+}
+
+async function reabrirUltimoMesCaja() {
+    if (!currentUser || currentUser.role !== 'ADMIN' || esAuditorCaja()) return alert("⛔ Solo el administrador puede reabrir meses de caja.");
+    const u = ultimoCierreCaja();
+    if (!u) return alert("ℹ️ No hay ningún mes cerrado.");
+    if (!confirm(`↩️ ¿Reabrir ${nombreMesLargo(u.mes)}?\n\nSe borrará su cierre y se podrán volver a registrar o eliminar movimientos de ese mes. Después deberá cerrarlo de nuevo.`)) return;
+    try {
+        await db.collection("caja_cierres").doc(u.mes).delete();
+        showToast(`↩️ ${nombreMesLargo(u.mes)} reabierto.`);
+    } catch (err) {
+        console.error("Error al reabrir el mes:", err);
+        alert("❌ No se pudo reabrir el mes. Revise su conexión e intente de nuevo.");
+    }
+}
+
+function filaCargarMesAnteriorCaja(movimientosTodos) {
+    const desde = claveMesHaceN(mesesVisiblesCaja - 1);
+    const hayMas = movimientosTodos.some(m => { const k = claveMesCaja(m.fecha); return k && k < desde; });
+    if (!hayMas) return `<tr><td colspan="7" style="padding:16px;text-align:center;font-size:11px;font-weight:700;color:#94a3b8;">No hay movimientos más antiguos.</td></tr>`;
+    const [anio, mes] = claveMesHaceN(mesesVisiblesCaja).split('-');
+    return `<tr><td colspan="7" style="padding:16px;text-align:center;"><button onclick="mesesVisiblesCaja++; renderCajaGeneral();" style="background:#1e293b;color:#fff;border:none;padding:12px 24px;border-radius:12px;font-weight:900;font-size:12px;letter-spacing:.08em;text-transform:uppercase;cursor:pointer;">⬇️ Cargar mes anterior (${mes}/${anio})</button></td></tr>`;
+}
+
 function setCajaFiltro(cuenta) {
     cajaCuentaFiltro = cuenta;
     renderCajaGeneral();
@@ -11111,6 +11284,11 @@ function cerrarModalCaja() {
 }
 
 function deleteMovimientoCaja(id) {
+    // Bloqueo: no se eliminan movimientos de un mes cerrado
+    const movDel = dbMovimientosCaja.find(m => String(m.id) === String(id));
+    if (movDel && mesCerradoCaja(claveMesCaja(movDel.fecha))) {
+        return alert(`⛔ Este movimiento pertenece a ${nombreMesLargo(claveMesCaja(movDel.fecha))}, que está CERRADO en caja.\n\nPara corregirlo, registre un movimiento de ajuste con fecha de hoy.`);
+    }
     if(!confirm("⚠️ ¿Estás seguro de eliminar este movimiento manual? Esta acción no se puede deshacer y alterará el balance actual.")) return;
     db.collection("caja_general").doc(String(id)).delete();
     showToast("Movimiento eliminado exitosamente.");
@@ -11178,6 +11356,13 @@ function renderCajaGeneral() {
             const tM = parseDate(m.fecha).getTime();
             return tM >= tDesde && tM <= tHasta;
         });
+    }
+
+    // Vista por defecto: mes en curso (+ meses cargados), si no se filtra por fechas ni se busca texto
+    const vistaPorMeses = !(dDesde && dHasta) && !textoBuscador;
+    if (vistaPorMeses) {
+        const desdeMes = claveMesHaceN(mesesVisiblesCaja - 1);
+        movimientosFiltrados = movimientosFiltrados.filter(m => claveMesCaja(m.fecha) >= desdeMes);
     }
 
     if(textoBuscador) {
@@ -11316,7 +11501,14 @@ function renderCajaGeneral() {
         </tr>`;
     });
 
-    tbody.innerHTML = html || `<tr><td colspan="7" class="p-8 text-center text-slate-400 font-bold italic">No hay movimientos en la vista actual.</td></tr>`;
+    tbody.innerHTML = (html || `<tr><td colspan="7" class="p-8 text-center text-slate-400 font-bold italic">No hay movimientos en la vista actual.</td></tr>`) + (vistaPorMeses ? filaCargarMesAnteriorCaja(movimientos) : '');
+
+    // Las tarjetas siempre muestran el SALDO REAL (último cierre + movimientos posteriores), sin importar los filtros
+    saldos = calcularSaldosRealesCaja(movimientos, esAuditor);
+    const infoCierre = document.getElementById('caja-info-cierre');
+    const uCierre = ultimoCierreCaja();
+    if (infoCierre) infoCierre.innerText = uCierre ? `Último cierre: ${nombreMesLargo(uCierre.mes)}` : 'Sin cierres';
+    ['btn-cerrar-mes-caja', 'btn-reabrir-mes-caja', 'caja-info-cierre'].forEach(idb => { const b = document.getElementById(idb); if (b) b.style.display = esAuditor ? 'none' : ''; });
 
     // Actualizar Tarjetas de Saldo
     document.getElementById('saldo-bnb').innerText = saldos.bnb.toFixed(2);
@@ -11372,6 +11564,10 @@ async function submitMovimientoCaja(e) {
         formattedDate = `${parseInt(parts[2])}/${parseInt(parts[1])}/${parts[0]}`;
     }
 
+    // Bloqueo: no se registran movimientos con fecha de un mes cerrado
+    if (mesCerradoCaja(claveMesCaja(formattedDate))) {
+        return alert(`⛔ ${nombreMesLargo(claveMesCaja(formattedDate))} está CERRADO en caja.\n\nNo se pueden registrar movimientos con fecha de un mes cerrado. Regístrelo con fecha de hoy (por ejemplo, como ajuste).`);
+    }
     const monto = parseFloat(document.getElementById('caja-mov-monto').value);
     const desc = document.getElementById('caja-mov-desc').value;
     const categoria = document.getElementById('caja-mov-categoria') ? document.getElementById('caja-mov-categoria').value : '';
