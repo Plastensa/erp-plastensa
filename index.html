@@ -1519,6 +1519,7 @@
                         <p class="text-blue-100 font-bold uppercase text-xs tracking-widest mt-1 relative z-10">Aprueba o rechaza los ingresos declarados por ventas</p>
                         <i data-lucide="shield-check" class="absolute right-[-20px] bottom-[-20px] w-48 h-48 opacity-10"></i>
                     </div>
+                    <div id="verificacion-filtros" class="flex flex-wrap gap-2"></div>
                     <div id="verificacion-list" class="grid gap-4"></div>
                 </div>
 		<!-- TAB: GESTIÓN DE FACTURAS (FISCAL) -->
@@ -2143,21 +2144,6 @@
                         <button onclick="document.getElementById('assistant-modal').classList.add('hidden')" class="w-full bg-slate-800 hover:bg-slate-900 text-white p-4 rounded-2xl font-black shadow-lg transition-colors mt-6 uppercase tracking-widest text-xs">¡Entendido, A Trabajar!</button>
                     </div>
                 </div>
-                <div id="close-quote-modal" class="hidden fixed inset-0 bg-slate-900/80 backdrop-blur-sm z-[9999] flex items-center justify-center p-4">
-                    <div class="bg-white rounded-[32px] p-8 w-full max-w-sm shadow-2xl">
-                        <h3 class="font-black text-xl mb-4 text-slate-800">Cerrar Cotización</h3>
-                        <p class="text-xs font-bold text-slate-500 mb-4">Indique el motivo por el cual se perdió esta venta:</p>
-                        <select id="close-reason" class="w-full p-4 bg-slate-50 border border-slate-200 rounded-xl font-bold mb-6 text-sm text-slate-700 outline-none focus:ring-2 focus:ring-red-500">
-                            <option value="Precio de la competencia">Precio de la competencia</option>
-                            <option value="Tiempo de entrega">Tiempo de entrega</option>
-                            <option value="Cliente canceló el proyecto">Cliente canceló el proyecto</option>
-                            <option value="Falta de presupuesto">Falta de presupuesto</option>
-                            <option value="Otro">Otro</option>
-                        </select>
-                        <button onclick="confirmarCierreVenta()" class="w-full bg-red-600 hover:bg-red-700 text-white p-4 rounded-2xl font-black shadow-lg transition-colors mb-2">MARCAR COMO PERDIDA</button>
-                        <button onclick="document.getElementById('close-quote-modal').classList.add('hidden')" class="w-full text-slate-400 font-bold text-xs p-2 uppercase hover:text-slate-600">Cancelar</button>
-                    </div>
-                </div>
 
                 <!-- TAB: INVENTARIO -->
                <div id="tab-reporte-corte" class="tab-content hidden space-y-6">
@@ -2713,24 +2699,6 @@
                                 <span>CIERRE MENSUAL CONTABLE (EXCEL 6 PESTAÑAS)</span>
                             </button>
 
-                            <div>
-                                <input type="file" id="restoreFileInput" accept=".json" class="hidden" onchange="restaurarDesdeJSON(event)">
-                                <button onclick="document.getElementById('restoreFileInput').click()" class="w-full h-full bg-orange-600 text-white px-8 py-6 rounded-xl font-black hover:bg-orange-700 transition-colors flex flex-col items-center justify-center gap-3 shadow-lg">
-                                    <i data-lucide="upload-cloud" class="w-8 h-8"></i> 
-                                    <span>RESTAURAR SISTEMA (DESACTIVADO)</span>
-                                </button>
-                            </div>
-
-                            <!-- BOTÓN TEMPORAL MIGRACIÓN -->
-                            <button onclick="robotMigradorDefinitivo()" class="w-full bg-indigo-600 text-white px-8 py-6 rounded-xl font-black hover:bg-indigo-700 transition-colors flex flex-col items-center justify-center gap-3 shadow-lg border border-indigo-400 border-dashed mb-4">
-                                <i data-lucide="database-zap" class="w-8 h-8 animate-pulse"></i> 
-                                <span id="lbl-robot-migrador">ROBOT: MIGRAR A GAVETEROS INDIVIDUALES</span>
-                            </button>
-
-                            <button onclick="resetDeFabrica()" class="w-full bg-red-900 text-white px-8 py-6 rounded-xl font-black hover:bg-red-950 transition-colors flex flex-col items-center justify-center gap-3 shadow-lg border border-red-500">
-                                <i data-lucide="alert-triangle" class="w-8 h-8"></i> 
-                                <span>RESET DE FÁBRICA</span>
-                            </button>
 
 <!-- BOTÓN TEMPORAL ROBOT LIMPIADOR DE DESPACHOS -->
 <button onclick="robotLimpiadorDespachos()" class="col-span-1 md:col-span-2 w-full bg-emerald-600 text-white px-8 py-6 rounded-xl font-black hover:bg-emerald-700 transition-colors flex flex-col items-center justify-center gap-3 shadow-lg border-2 border-emerald-400 border-dashed mt-4">
@@ -3664,75 +3632,7 @@ function exportarExcelMaestro() {
     showToast("Archivo Excel maestro generado correctamente.");
 }
 
-function restaurarDesdeJSON(event) {
-    const file = event.target.files[0];
-    if (!file) return;
-    // DESACTIVADO (dic-2026): no recuperaba pedidos, clientes ni caja, y podía borrar la tolva y la pizarra.
-    // Para recuperar datos se usan los respaldos automáticos de Firestore (Google Cloud → Firestore → Recuperación ante desastres).
-    event.target.value = '';
-    return alert("⛔ La restauración desde archivo está desactivada porque podía borrar datos.\n\nSi necesitas recuperar información, se hace desde los respaldos automáticos de Firestore.");
-
-    // 1. ALERTA DE SEGURIDAD EXTREMA
-    const confirmacion = confirm("⚠️ ADVERTENCIA CRÍTICA ⚠️\n\nEstás a punto de SOBRESCRIBIR TODA LA BASE DE DATOS en la nube con este archivo.\n\nCualquier venta, bloque o movimiento registrado DESPUÉS de que descargaste este archivo SE PERDERÁ PARA SIEMPRE.\n\n¿Estás 100% seguro de que quieres inyectar este respaldo?");
-    
-    if (!confirmacion) {
-        event.target.value = ''; // Limpiamos el input si te arrepientes
-        return;
-    }
-
-    // 2. LECTURA Y PROCESAMIENTO DEL ARCHIVO
-    const reader = new FileReader();
-    reader.onload = function(e) {
-        try {
-            // Convertimos el texto del archivo a un objeto real
-            const data = JSON.parse(e.target.result);
-            
-            // 3. SEGURO ANTI-ERRORES: Verificamos que sea tu archivo y no una foto u otra cosa
-            if(!data.products || !data.dbBloques) {
-                 alert("❌ ERROR: El archivo seleccionado no parece ser un respaldo válido del ERP de Plastensa.");
-                 return;
-            }
-
-            // 4. PREPARAMOS LA CARGA MASIVA A FIREBASE
-            const updateData = {};
-            if(data.products) updateData.products = JSON.stringify(data.products);
-            if(data.quotes) updateData.quotes = JSON.stringify(data.quotes);
-            if(data.orders) updateData.orders = JSON.stringify(data.orders);
-            if(data.dbMovimientosCaja) updateData.dbMovimientosCaja = JSON.stringify(data.dbMovimientosCaja);
-            if(data.dbClients) updateData.dbClients = JSON.stringify(data.dbClients);
-            if(data.dbExtSellers) updateData.dbExtSellers = JSON.stringify(data.dbExtSellers);
-            if(data.dbIntSellers) updateData.dbIntSellers = JSON.stringify(data.dbIntSellers);
-            if(data.dbPendingVerifications) updateData.dbPendingVerifications = JSON.stringify(data.dbPendingVerifications);
-            if(data.dbSchedules) updateData.dbSchedules = JSON.stringify(data.dbSchedules);
-            if(data.dbMateriaPrima) updateData.dbMateriaPrima = JSON.stringify(data.dbMateriaPrima);
-            if(data.dbMpTipos) updateData.dbMpTipos = JSON.stringify(data.dbMpTipos);
-            if(data.dbExpansion) updateData.dbExpansion = JSON.stringify(data.dbExpansion);
-            if(data.dbPreciosBase) updateData.dbPreciosBase = JSON.stringify(data.dbPreciosBase);
-            if(data.dbBancoRetazos) updateData.dbBancoRetazos = JSON.stringify(data.dbBancoRetazos);
-            if(data.dbReportesCorte) updateData.dbReportesCorte = JSON.stringify(data.dbReportesCorte);
-            if(data.dbDespachos) updateData.dbDespachos = JSON.stringify(data.dbDespachos);
-            if(data.dbBloques) updateData.dbBloques = JSON.stringify(data.dbBloques);
-            if(data.dbKardex) updateData.dbKardex = JSON.stringify(data.dbKardex);
-            if(data.dbSilos) updateData.dbSilos = JSON.stringify(data.dbSilos);
-            if(data.dbSilosHistory) updateData.dbSilosHistory = JSON.stringify(data.dbSilosHistory);
-
-            // 5. SOBRESCRIBIMOS LA NUBE
-            db.collection("plastensa_erp").doc("datos_centrales").set(updateData)
-            .then(() => {
-                alert("✅ RESTAURACIÓN EXITOSA.\n\nLa base de datos ha vuelto al estado del respaldo. El sistema se reiniciará ahora para aplicar los cambios.");
-                window.location.reload(); // Recargamos para que el "Radar" baje los datos frescos
-            })
-            .catch(error => {
-                console.error("Error inyectando a la nube: ", error);
-                alert("Hubo un error de conexión al restaurar. Revisa tu internet.");
-            });
-
-        } catch(err) {
-            alert("❌ ERROR LEYENDO EL ARCHIVO. Asegúrate de subir el archivo .json original sin modificaciones.");
-        }
-    };
-    reader.readAsText(file);
-}	
+	
 
 
         // ==========================================
@@ -4670,17 +4570,6 @@ function logout() {
             filterClientDropdown(); 
         }
 
-        function filterExtDropdown() { 
-            const s = document.getElementById('cot-vendedor').value.toLowerCase(); 
-            const dd = document.getElementById('ext-dropdown'); 
-            if(!s) { dd.classList.add('hidden'); return; } 
-            const f = dbExtSellers.filter(e => e.name.toLowerCase().includes(s)); 
-            if(f.length === 0) { dd.classList.add('hidden'); } else { 
-                dd.innerHTML = f.map(e => `<button type="button" onclick="selectExtForCot('${e.id}')" class="w-full text-left p-3 hover:bg-blue-50 rounded-lg flex justify-between items-center transition-colors"><span class="font-bold text-slate-800">${esc(e.name)}</span></button>`).join(''); 
-                dd.classList.remove('hidden'); 
-            } 
-        }
-
         function selectExtForCot(id) { 
             const e = dbExtSellers.find(x => x.id.toString() === id.toString()); 
             if(e) { 
@@ -5423,28 +5312,6 @@ const existingClientIndex = dbClients.findIndex(x => {
             }
         }
 
-        function openEditItemModal(orderId, itemIdx, source = 'orders') {
-            const list = source === 'orders' ? orders : quotes;
-            const target = list.find(x => x.id === orderId);
-            const item = target.items[itemIdx];
-
-            document.getElementById('edit-item-order-id').value = orderId;
-            document.getElementById('edit-item-idx').value = itemIdx;
-            document.getElementById('edit-item-source').value = source;
-
-            document.getElementById('edit-item-name-input').value = item.name;
-            document.getElementById('edit-item-obs-input').value = item.obs || '';
-            document.getElementById('edit-item-qty-input').value = item.qty;
-            
-            const volUnitCalc = Number(item.volUnit) || (item.qty > 0 ? Number(item.volTotal) / item.qty : 0);
-            document.getElementById('edit-item-vol-unit-input').value = volUnitCalc;
-            document.getElementById('edit-item-subtotal-input').value = item.subtotal.toFixed(2);
-
-            editSelectedProduct = products.find(p => p.name === item.name) || null;
-
-            document.getElementById('edit-item-modal').classList.remove('hidden');
-        }
-
         function closeEditItemModal() { document.getElementById('edit-item-modal').classList.add('hidden'); }
 
         function submitEditItem(e) {
@@ -5718,32 +5585,6 @@ function submitPayment(e) {
     closeScheduleModal(); 
     renderProduction(); 
     showToast("Corte programado y pedido actualizado exitosamente.");
-}
-
-        function finishSchedule(schedId) {
-    const s = dbSchedules.find(x => x.id === schedId);
-    if(s) {
-        s.status = 'FINALIZADO';
-        db.collection("cortes_programados").doc(String(s.id)).set(s);
-        
-        const o = orders.find(x => x.id === s.orderId);
-        let allFinished = true;
-        
-        if(o && o.items) {
-            o.items.forEach((item, idx) => {
-                const scheduledQty = dbSchedules.filter(sx => sx.orderId === o.id && sx.itemIdx === idx && sx.status === 'FINALIZADO').reduce((sum, sx) => sum + sx.qty, 0);
-                if(scheduledQty < item.qty) allFinished = false;
-            });
-        }
-        
-        if(allFinished && o && o.status === 'PRODUCCION') {
-            o.status = 'INVENTARIO';
-            db.collection("pedidos").doc(String(o.id).replace(/\//g, '-')).set(marcarPedido(o));
-            showToast("Corte finalizado. Orden enviada a Inventario.");
-        } else {
-            showToast("Corte parcial finalizado.");
-        }
-    }
 }
 
         // ==========================================
@@ -6077,52 +5918,6 @@ function stopScanner() {
         // EXPANSIÓN Y CONSUMOS
         // ==========================================
         // CORRECCIÓN: Autocompletado de Materia Prima
-function autoFillConsumo() {
-    const loteInput = document.getElementById('exp-lote');
-    const lote = loteInput.value.trim();
-    if(!lote) return;
-    
-    // Buscamos en el historial de materia prima
-    const encontrado = dbMateriaPrima.historial.find(h => h.lote === lote);
-    
-    if(encontrado) {
-        document.getElementById('exp-marca').value = encontrado.marca;
-        document.getElementById('exp-marca').disabled = true;
-        showToast("Lote encontrado: " + encontrado.marca);
-    } else {
-        alert("Lote no encontrado en el inventario.");
-        document.getElementById('exp-marca').disabled = false;
-    }
-}
-
-function saveJarrita(e) {
-    e.preventDefault();
-    const h = document.getElementById('jar-hora').value;
-    const user = currentUser ? currentUser.name : 'Sistema';
-    
-    const nuevaJarrita = { id: Date.now(), fecha: new Date().toLocaleDateString(), hora: h, silo: document.getElementById('jar-silo').value, etapa: document.getElementById('jar-etapa').value, peso: parseFloat(document.getElementById('jar-peso').value), operador: user };
-    
-    db.collection("exp_jarritas").doc(String(nuevaJarrita.id)).set(nuevaJarrita)
-    .then(() => { e.target.reset(); initAppDates(); showToast("Densidad registrada por " + user); });
-}
-
-function saveConsumo(e) {
-    e.preventDefault();
-    const marca = document.getElementById('exp-marca').value;
-    const peso = parseFloat(document.getElementById('exp-peso').value);
-    const nuevoConsumo = { id: Date.now(), fecha: new Date().toLocaleDateString(), lote: document.getElementById('exp-lote').value, marca: marca, peso: peso, operador: currentUser.name };
-    
-    db.collection("exp_consumos").doc(String(nuevoConsumo.id)).set(nuevoConsumo)
-    .then(() => { 
-        // DESCUENTA DE LA PIZARRA EN TIEMPO REAL Y GUARDA
-        pizarraMateriaPrima[marca] = (pizarraMateriaPrima[marca] || 0) - peso;
-        save();
-        
-        e.target.reset(); document.getElementById('exp-marca').disabled = false; showToast("Kilos descontados de almacén."); 
-        renderMateriaPrima();
-    });
-}
-
 function startScannerExp() {
     document.getElementById('scanner-container-exp').classList.remove('hidden');
     if(html5QrcodeScannerExp) return;
@@ -6148,22 +5943,7 @@ function stopScannerExp() {
         document.getElementById('scanner-container-exp').classList.add('hidden');
     }
 }
-function autoFillConsumo() {
-    const lote = document.getElementById('exp-lote').value.trim();
-    if(!lote) return;
-    
-    // Buscamos si ese lote existe en el historial de materia prima
-    const encontrado = dbMateriaPrima.historial.find(h => h.lote === lote);
-    
-    if(encontrado) {
-        document.getElementById('exp-marca').value = encontrado.marca;
-        document.getElementById('exp-marca').disabled = true; // Bloqueamos para que no lo cambien
-        showToast("Lote encontrado: " + encontrado.marca);
-    } else {
-        alert("Lote no encontrado en el inventario. Verifica el código.");
-        document.getElementById('exp-marca').disabled = false;
-    }
-}   
+   
 
 function exportVentasCSV() {
             let csv = "FECHA,N ORDEN,NIT/CI,NOMBRE CLIENTE,TOTAL VENTA EPS,IT,COMISION VENDEDOR,TRANSPORTE,COBRO EXTRA,PORCENTAJE DESC (%),DESCUENTO (Bs),TOTAL VENTA,C/F O S/F,VENDEDOR INTERNO,VENDEDOR EXTERNO,M3 TOTALES,METODO PAGO,ESTADO PAGO\n";
@@ -6877,32 +6657,59 @@ function renderDashboard() {
     showToast('Aprobado a crédito. Nuevo pedido en producción: ' + nuevoPedidoId);
     renderAll();
 }
-       function renderTesoreriaAdmin() {
+        // MESA DE VERIFICACIÓN (versión 23): los pagos se agrupan por cuenta y se puede elegir qué cuenta revisar
+        let tesoreriaCuentaFiltro = 'ALL';
+        function filtrarTesoreriaCuenta(cuenta) { tesoreriaCuentaFiltro = cuenta; renderTesoreriaAdmin(); }
+        function renderTesoreriaAdmin() {
             const container = document.getElementById('verificacion-list');
-            let html = '';
-            
-            orders.forEach(o => {
-                if(o.pagos && o.pagos.length > 0) {
-                    o.pagos.filter(p => !p.verificado).forEach(p => {
-                        html += `
+            const barra = document.getElementById('verificacion-filtros');
+
+            // 1. Todos los pagos sin verificar, con su pedido
+            const pendientes = [];
+            orders.forEach(o => (o.pagos || []).filter(p => !p.verificado).forEach(p => pendientes.push({ o, p, cuenta: p.cuenta || 'SIN CUENTA' })));
+            const msFecha = (f) => { const x = String(f || '').split(',')[0].split('/'); return x.length === 3 ? new Date(+x[2], +x[1] - 1, +x[0]).getTime() : 0; };
+            pendientes.sort((a, b) => a.cuenta.localeCompare(b.cuenta) || msFecha(a.p.fecha) - msFecha(b.p.fecha));
+
+            // 2. Resumen por cuenta (botones para elegir)
+            const resumen = {};
+            pendientes.forEach(x => { resumen[x.cuenta] = resumen[x.cuenta] || { n: 0, total: 0 }; resumen[x.cuenta].n++; resumen[x.cuenta].total += Number(x.p.monto) || 0; });
+            if (tesoreriaCuentaFiltro !== 'ALL' && !resumen[tesoreriaCuentaFiltro]) tesoreriaCuentaFiltro = 'ALL'; // Ya no quedan pagos en esa cuenta
+            const totalGeneral = pendientes.reduce((s, x) => s + (Number(x.p.monto) || 0), 0);
+            const chip = (valor, texto, n, total) => {
+                const activo = tesoreriaCuentaFiltro === valor;
+                return `<button onclick="filtrarTesoreriaCuenta('${escJs(valor)}')" style="border:2px solid ${activo ? '#1d4ed8' : '#e2e8f0'};background:${activo ? '#1d4ed8' : '#fff'};color:${activo ? '#fff' : '#334155'};padding:10px 16px;border-radius:14px;font-weight:900;font-size:11px;text-transform:uppercase;cursor:pointer;">${esc(texto)} <span style="opacity:.8">(${n}) · Bs ${total.toFixed(2)}</span></button>`;
+            };
+            if (barra) {
+                barra.innerHTML = pendientes.length === 0 ? '' :
+                    chip('ALL', 'Todas las cuentas', pendientes.length, totalGeneral) +
+                    Object.keys(resumen).sort().map(c => chip(c, c, resumen[c].n, resumen[c].total)).join('');
+            }
+
+            // 3. Tarjetas de pagos, agrupadas por cuenta
+            const visibles = pendientes.filter(x => tesoreriaCuentaFiltro === 'ALL' || x.cuenta === tesoreriaCuentaFiltro);
+            let html = ''; let cuentaActual = null;
+            visibles.forEach(({ o, p, cuenta }) => {
+                if (cuenta !== cuentaActual) {
+                    cuentaActual = cuenta;
+                    html += `<div class="flex justify-between items-center mt-2 px-2"><span class="font-black text-slate-700 uppercase tracking-widest text-sm">🏦 ${esc(cuenta)}</span><span class="font-black text-slate-500 text-xs">${resumen[cuenta].n} pago(s) · Bs ${resumen[cuenta].total.toFixed(2)}</span></div>`;
+                }
+                html += `
                        <div class="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm flex flex-col md:flex-row justify-between items-center gap-4">
                             <div>
                                 <div class="flex items-center gap-2 mb-1">
                                     <span class="font-black text-slate-800">${o.id}</span>
                                     <span class="text-[10px] font-bold text-slate-500 uppercase">| ${esc(o.client)}</span>
                                 </div>
-                                <p class="text-xs font-bold text-blue-600 uppercase tracking-widest">${esc(p.tesorero)} declaró:</p>
-                                <p class="text-xl font-black text-green-600 mt-1">Bs ${p.monto.toFixed(2)} <span class="text-sm text-slate-500 font-bold">a</span> ${esc(p.cuenta)}</p>
+                                <p class="text-xs font-bold text-blue-600 uppercase tracking-widest">${esc(p.tesorero)} declaró${p.fecha ? ' el ' + esc(p.fecha) : ''}:</p>
+                                <p class="text-xl font-black text-green-600 mt-1">Bs ${(Number(p.monto) || 0).toFixed(2)} <span class="text-sm text-slate-500 font-bold">a</span> ${esc(p.cuenta)}</p>
                             </div>
                             <div class="flex flex-wrap gap-2 w-full md:w-auto justify-center">
                                 <button onclick="verifyPayment(${p.idPago}, false)" class="flex-1 md:flex-none bg-red-50 text-red-600 px-6 py-3 rounded-xl font-black text-xs hover:bg-red-100 transition-colors shadow-sm">RECHAZAR</button>
                                 <button onclick="verifyPayment(${p.idPago}, true)" class="flex-1 md:flex-none bg-green-600 text-white px-8 py-3 rounded-xl font-black text-xs shadow-lg shadow-green-200 hover:bg-green-700 transition-all"><i data-lucide="check" class="w-4 h-4 inline mr-1"></i> AUDITADO (OK)</button>
                             </div>
                         </div>`;
-                    });
-                }
             });
-            
+
             if(html === '') { container.innerHTML = `<div class="bg-white p-10 text-center rounded-3xl border-2 border-dashed border-slate-200 font-bold text-slate-300">No hay pagos pendientes de auditar en bancos</div>`; }
             else { container.innerHTML = html; if(window.lucide) lucide.createIcons(); }
         }
@@ -7619,10 +7426,6 @@ function filaCargarMesAnterior(meses, accionJs, columnas) {
     if(window.lucide) lucide.createIcons();
 }
 
-        function renderInventory() {
-    // Eliminada por el nuevo flujo: Ahora todo se maneja en el Stock Físico General
-}
-
        function renderDespacho() {
     const tbody = document.getElementById('desp-list');
     if(!tbody) return;
@@ -7953,39 +7756,6 @@ function exportarTransporteDetalleCSV() {
     const link = document.createElement("a");
     link.setAttribute("href", encodeURI("data:text/csv;charset=utf-8," + csv));
     link.setAttribute("download", `Reporte_Viajes_${new Date().toLocaleDateString().replace(/\//g,'-')}.csv`);
-    document.body.appendChild(link); link.click(); document.body.removeChild(link);
-}
-
-function exportarLiquidacionCSV() {
-    const mesFiltro = document.getElementById('filtro-mes-transporte').value;
-    let despachosChoferes = dbDespachos;
-    
-    if(mesFiltro) {
-        const [year, month] = mesFiltro.split('-');
-        despachosChoferes = dbDespachos.filter(t => {
-            const f = t.fecha.split(',')[0];
-            const [d, m, y] = f.split('/');
-            return (m.padStart(2,'0') === month && y === year);
-        });
-    }
-
-    let csv = "CONDUCTOR,VIAJES,M3 TRANSPORTADOS,PAGO GENERADO (Bs)\n";
-    const consolidado = {};
-    despachosChoferes.forEach(t => {
-        if(t.conductor === 'Cliente (Recojo en Planta)') return;
-        if(!consolidado[t.conductor]) consolidado[t.conductor] = { viajes: 0, m3: 0, pago: 0 };
-        consolidado[t.conductor].viajes += 1;
-        consolidado[t.conductor].m3 += t.volM3;
-        consolidado[t.conductor].pago += (t.pagoChoferGenerado || 0);
-    });
-
-    Object.keys(consolidado).forEach(c => {
-        csv += `${c},${consolidado[c].viajes},${consolidado[c].m3.toFixed(2)},${consolidado[c].pago.toFixed(2)}\n`;
-    });
-
-    const link = document.createElement("a");
-    link.setAttribute("href", encodeURI("data:text/csv;charset=utf-8," + csv));
-    link.setAttribute("download", `Liquidacion_Choferes_${mesFiltro || 'Historico'}.csv`);
     document.body.appendChild(link); link.click(); document.body.removeChild(link);
 }
 
@@ -12082,55 +11852,6 @@ window.addEventListener('beforeunload', function (e) {
 // ==========================================
 
 // ==========================================
-
-function resetDeFabrica() {
-    // 1er Seguro
-    const paso1 = confirm("⚠️ ALERTA MÁXIMA ⚠️\n\nEstás a punto de borrar TODAS las ventas, bloques, kardex y vaciar los silos a cero.\n\nTus catálogos (Usuarios, Clientes, Productos) NO se borrarán.\n\n¿Estás completamente seguro?");
-    if (!paso1) return;
-
-    // 2do Seguro (Escribir para confirmar)
-    const paso2 = prompt("Para confirmar esta acción irreversible, escribe la palabra exacta en mayúsculas:\n\nBORRAR");
-    if (paso2 !== "BORRAR") {
-        alert("Operación cancelada. El sistema está a salvo.");
-        return;
-    }
-
-    // 1. Vaciamos las listas de operaciones (Ventas, bloques, kardex, caja)
-    orders = [];
-    quotes = [];
-    dbBloques = [];
-    dbKardex = [];
-    dbDespachos = [];
-    dbMovimientosCaja = [];
-    dbReportesCorte = [];
-    dbBancoRetazos = { D8: 0, D10: 0, D13: 0, D15: 0, D20: 0 };
-    dbSchedules = [];
-    
-    // 2. Vaciamos historiales de planta
-    if(dbMateriaPrima) dbMateriaPrima.historial = [];
-    if(dbExpansion) dbExpansion.consumos = [];
-    dbSilosHistory = [];
-
-    // 3. Dejamos los Silos exactamente en CERO (El problema que mencionaste)
-    dbSilos = [
-        {"id":"1","name":"Silo 1","cap":25,"vol":0,"kg":0,"dens":0,"type":"1RA"},
-        {"id":"2","name":"Silo 2","cap":25,"vol":0,"kg":0,"dens":0,"type":"1RA"},
-        {"id":"3","name":"Silo 3","cap":25,"vol":0,"kg":0,"dens":0,"type":"1RA"},
-        {"id":"4","name":"Silo 4","cap":25,"vol":0,"kg":0,"dens":0,"type":"1RA"},
-        {"id":"5","name":"Silo 5","cap":25,"vol":0,"kg":0,"dens":0,"type":"2DA"},
-        {"id":"6","name":"Silo 6","cap":25,"vol":0,"kg":0,"dens":0,"type":"2DA"},
-        {"id":"7","name":"Silo 7","cap":25,"vol":0,"kg":0,"dens":0,"type":"2DA"},
-        {"id":"8","name":"Silo 8","cap":25,"vol":0,"kg":0,"dens":0,"type":"2DA"},
-        {"id":"REC","name":"Silo RECICLAJE","cap":35,"vol":0,"kg":0,"dens":0,"type":"REC"}
-    ];
-
-    // 4. Disparamos la función save() para que sobreescriba Firebase con todo este vacío
-    save(); 
-    
-    // 5. Reiniciamos el sistema visualmente
-    alert("✅ RESTAURACIÓN DE FÁBRICA COMPLETADA.\n\nSilos, Ventas y Bloques han vuelto a 0.");
-    window.location.reload();
-}
 
 // ==========================================
 // CONTROLES DE ZOOM PARA TABLAS ANCHAS
@@ -16788,43 +16509,6 @@ function verificarAlertaBonos() {
 
 // Disparar la alerta después de que carguen los datos
 setTimeout(verificarAlertaBonos, 4000);
-
-// ==========================================
-// ROBOT MIGRADOR DEFINITIVO A COLECCIONES
-// ==========================================
-async function robotMigradorDefinitivo() {
-    if(!confirm("¿Iniciar migración a gaveteros individuales?\n\nNO CIERRES la ventana ni apagues el internet hasta ver el mensaje de éxito.")) return;
-    
-    try {
-        const btn = document.getElementById('lbl-robot-migrador');
-        
-        if(btn) btn.innerText = "COPIANDO CLIENTES... ESPERE";
-        for(let c of dbClients) {
-            if(c.id) await db.collection("clientes").doc(String(c.id)).set(c);
-        }
-        
-        if(btn) btn.innerText = "COPIANDO PRODUCTOS... ESPERE";
-        for(let p of products) {
-            if(p.id) await db.collection("productos").doc(String(p.id)).set(p);
-        }
-        
-        if(btn) btn.innerText = "COPIANDO CAJA GENERAL... ESPERE";
-        for(let m of dbMovimientosCaja) {
-            if(m.id) await db.collection("caja_general").doc(String(m.id)).set(marcarMovCaja(m));
-        }
-        
-        if(btn) btn.innerText = "COPIANDO RRHH... ESPERE";
-        for(let e of dbDirectorioRRHH) {
-            if(e.id) await db.collection("rrhh_directorio").doc(String(e.id)).set(e);
-        }
-
-        if(btn) btn.innerText = "¡MIGRACIÓN LISTA!";
-        alert("✅ ¡Migración de datos exitosa!\n\nLos datos ya están clonados en sus propios gaveteros en Firebase.");
-    } catch (error) {
-        console.error(error);
-        alert("❌ Ocurrió un error. Revisa tu conexión a internet e intenta de nuevo.");
-    }
-}
 
 async function robotRescatarLimbo() {
     if(!confirm("🤖 ROBOT RESCATISTA DE BLOQUES\n\nEste robot buscará en toda la base de datos aquellos bloques que están marcados como 'PROCESADOS', pero cuya tanda de corte fue eliminada.\n\n¿Deseas iniciar el rescate?")) return;
