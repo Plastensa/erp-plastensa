@@ -6965,6 +6965,74 @@ let mesesVisiblesSalidas = 1, mesesVisiblesPagos = 1, mesesVisiblesFacturas = 1;
 let mesesVisiblesBolsillos = 1, mesesVisiblesLiquidaciones = 1, mesesVisiblesBitacora = 1;
 let mesesVisiblesDespachos = 1, mesesVisiblesBonos = 1;
 let ticketsPedidoNube = {}; // Tickets de un pedido consultados a la nube (Estado Entregas)
+
+// ===== DESPACHOS ANTIGUOS =====
+// El ERP mantiene en memoria solo los últimos 1.000 despachos. Los meses anteriores se piden a la nube
+// recién cuando el usuario aprieta "Cargar mes anterior", y los robots consultan TODOS los despachos.
+let dbDespachosAntiguos = [];
+let mesesDespachosConsultados = new Set();
+
+function todosLosDespachosCargados() { // Memoria + meses antiguos consultados + búsqueda completa (sin repetir)
+    const mapa = new Map();
+    (dbDespachosHistorial || []).forEach(t => mapa.set(t.idTicket, t));
+    dbDespachosAntiguos.forEach(t => mapa.set(t.idTicket, t));
+    dbDespachos.forEach(t => mapa.set(t.idTicket, t)); // Lo más reciente manda
+    return [...mapa.values()].sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+}
+function buscarTicketDespacho(idTicket) {
+    return dbDespachos.find(x => x.idTicket === idTicket)
+        || dbDespachosAntiguos.find(x => x.idTicket === idTicket)
+        || (dbDespachosHistorial || []).find(x => x.idTicket === idTicket);
+}
+async function obtenerTodosLosDespachosNube() { // Para robots y auditorías: todos los despachos de la historia
+    const snap = await db.collection("despachos_tickets").get();
+    const lista = []; snap.forEach(d => lista.push(d.data()));
+    return lista;
+}
+function primerMesERP() { // Mes del primer pedido registrado
+    const claves = orders.map(o => claveMesPedido(o)).filter(k => /^\d{4}-\d{2}$/.test(k)).sort();
+    return claves.length ? claves[0] : claveMesHaceN(0);
+}
+async function asegurarDespachosDesdeMes(claveMes) { // Trae de la nube los meses que no están en memoria
+    if (dbDespachos.length < 1000) return; // Si hay menos de 1.000, todos los despachos ya están en memoria
+    const masAntiguoMemoria = Math.min(...dbDespachos.map(t => Number(t.timestamp) || Infinity));
+    let [anio, mes] = claveMes.split('-').map(Number);
+    while (true) {
+        const tIni = new Date(anio, mes - 1, 1).getTime();
+        if (tIni >= masAntiguoMemoria) break;
+        const clave = `${anio}-${String(mes).padStart(2, '0')}`;
+        if (!mesesDespachosConsultados.has(clave)) {
+            const tFin = Math.min(new Date(anio, mes, 1).getTime(), masAntiguoMemoria + 1);
+            const snap = await db.collection("despachos_tickets").where("timestamp", ">=", tIni).where("timestamp", "<", tFin).get();
+            snap.forEach(d => { const t = d.data(); if (!dbDespachosAntiguos.some(x => x.idTicket === t.idTicket)) dbDespachosAntiguos.push(t); });
+            mesesDespachosConsultados.add(clave);
+        }
+        mes++; if (mes > 12) { mes = 1; anio++; }
+    }
+}
+function filaCargarMesAnteriorDespachos(meses, cual, columnas) {
+    if (claveMesHaceN(meses) < primerMesERP()) {
+        return `<tr><td colspan="${columnas}" style="padding:16px;text-align:center;font-size:11px;font-weight:700;color:#94a3b8;">No hay registros más antiguos.</td></tr>`;
+    }
+    const [anio, mes] = claveMesHaceN(meses).split('-');
+    return `<tr><td colspan="${columnas}" style="padding:16px;text-align:center;"><button onclick="cargarMesAnteriorDespachos('${cual}')" style="background:#1e293b;color:#fff;border:none;padding:12px 24px;border-radius:12px;font-weight:900;font-size:12px;letter-spacing:.08em;text-transform:uppercase;cursor:pointer;">⬇️ Cargar mes anterior (${mes}/${anio})</button></td></tr>`;
+}
+async function cargarMesAnteriorDespachos(cual) {
+    let meses;
+    if (cual === 'despachos') meses = ++mesesVisiblesDespachos;
+    else if (cual === 'bitacora') meses = ++mesesVisiblesBitacora;
+    else meses = ++mesesVisiblesBolsillos;
+    try {
+        showToast('⏳ Consultando despachos del mes anterior...');
+        await asegurarDespachosDesdeMes(claveMesHaceN(meses - 1));
+    } catch (err) {
+        console.error('Error al consultar despachos antiguos:', err);
+        alert('❌ No se pudieron consultar los despachos antiguos. Revise su conexión.');
+    }
+    if (cual === 'despachos') renderDespacho();
+    else if (cual === 'bitacora') renderTransporteDetail();
+    else renderTransporte();
+}
 let dbDespachosHistorial = null; // Viajes antiguos, descargados solo cuando el usuario lo pide
 
 function claveMesTimestamp(ts) { // 1733300000000 -> "2026-12"
@@ -7433,9 +7501,9 @@ function filaCargarMesAnterior(meses, accionJs, columnas) {
     // Sin filtros: solo los meses visibles. Con filtros: todos los tickets cargados
     const sinFiltrosDesp = !dateDesdeStr && !dateHastaStr && !search;
     const desdeMesDesp = claveMesHaceN(mesesVisiblesDespachos - 1);
-    const filaMasDesp = sinFiltrosDesp ? filaCargarMesAnteriorLista(dbDespachos.map(t => claveMesTexto(t.fecha)), mesesVisiblesDespachos, 'mesesVisiblesDespachos++; renderDespacho();', 10) : '';
+    const filaMasDesp = sinFiltrosDesp ? filaCargarMesAnteriorDespachos(mesesVisiblesDespachos, 'despachos', 10) : '';
 
-    const filtrados = dbDespachos.filter(t => {
+    const filtrados = todosLosDespachosCargados().filter(t => {
         if (sinFiltrosDesp && claveMesTexto(t.fecha) < desdeMesDesp) return false;
         let tTime = new Date(t.fecha.split(',')[0].split('/').reverse().join('-')).getTime();
         if(isNaN(tTime)) tTime = new Date(t.fecha.split(',')[0]).getTime(); 
@@ -7536,9 +7604,8 @@ function filaCargarMesAnterior(meses, accionJs, columnas) {
 function anularDespacho(idTicket) {
     if (!confirm(`¿Estás seguro de que deseas ANULAR el despacho ${idTicket}?\n\nEsta acción devolverá el material al inventario físico, reabrirá el saldo de entrega en el pedido y descontará el flete al chofer. ESTA ACCIÓN NO SE PUEDE DESHACER.`)) return;
 
-    const tIndex = dbDespachos.findIndex(x => x.idTicket === idTicket);
-    if (tIndex === -1) return alert("Ticket no encontrado.");
-    const t = dbDespachos[tIndex];
+    const t = buscarTicketDespacho(idTicket); // También tickets antiguos consultados a la nube
+    if (!t) return alert("Ticket no encontrado.");
     const o = orders.find(x => x.id === t.orderId);
     
     if (o) {
@@ -7585,6 +7652,8 @@ function anularDespacho(idTicket) {
     }
 
     db.collection("despachos_tickets").doc(String(idTicket).replace(/\//g, '-')).delete();
+    dbDespachosAntiguos = dbDespachosAntiguos.filter(x => x.idTicket !== idTicket);
+    if (dbDespachosHistorial) dbDespachosHistorial = dbDespachosHistorial.filter(x => x.idTicket !== idTicket);
     save();
     showToast(`Despacho ${idTicket} anulado con éxito. Inventario restaurado.`);
 }
@@ -7600,7 +7669,7 @@ function exportarDespachosCSV() {
     let timeDesde = dateDesdeStr ? new Date(dateDesdeStr + "T00:00:00").getTime() : 0;
     let timeHasta = dateHastaStr ? new Date(dateHastaStr + "T23:59:59").getTime() : Infinity;
 
-    const filtrados = dbDespachos.filter(t => {
+    const filtrados = todosLosDespachosCargados().filter(t => { // Igual que la pantalla
         let tTime = new Date(t.fecha.split(',')[0].split('/').reverse().join('-')).getTime();
         if(isNaN(tTime)) tTime = new Date(t.fecha.split(',')[0]).getTime();
         if(tTime < timeDesde || tTime > timeHasta) return false;
@@ -7629,12 +7698,12 @@ function renderTransporte() {
     // 2. Control de Bolsillos (Pedidos con transporte cobrado > 0)
     const desdeMesBol = claveMesHaceN(mesesVisiblesBolsillos - 1);
     const ordenesConFlete = orders.filter(o => o.trans > 0 && claveMesPedido(o) >= desdeMesBol); // Solo meses visibles
-    const filaMasBol = filaCargarMesAnteriorLista(orders.filter(o => o.trans > 0).map(o => claveMesPedido(o)), mesesVisiblesBolsillos, 'mesesVisiblesBolsillos++; renderTransporte();', 4);
+    const filaMasBol = filaCargarMesAnteriorDespachos(mesesVisiblesBolsillos, 'bolsillos', 4);
     if(ordenesConFlete.length === 0) {
         tbodyBol.innerHTML = `<tr><td colspan="4" class="p-6 text-center text-slate-400 font-bold italic">No hay pedidos con cobro de transporte en este período.</td></tr>` + filaMasBol;
     } else {
         tbodyBol.innerHTML = ordenesConFlete.map(o => {
-            const gastado = dbDespachos.filter(t => t.orderId === o.id).reduce((sum, t) => sum + (t.pagoChoferGenerado || 0), 0);
+            const gastado = todosLosDespachosCargados().filter(t => t.orderId === o.id).reduce((sum, t) => sum + (t.pagoChoferGenerado || 0), 0);
             const saldo = o.trans - gastado;
             const colorSaldo = saldo >= 0 ? 'text-green-600' : 'text-red-600 bg-red-50';
             return `
@@ -7662,11 +7731,11 @@ function renderTransporteDetail() {
 
     // Sin filtros: solo meses visibles. Con filtros: todos los viajes cargados (y los antiguos si se pidieron)
     const hayFiltrosBit = !!(desde || hasta || search || (chofer && chofer !== 'ALL'));
-    const fuenteViajes = (hayFiltrosBit && dbDespachosHistorial) ? dbDespachosHistorial : dbDespachos;
+    const fuenteViajes = (hayFiltrosBit && dbDespachosHistorial) ? dbDespachosHistorial : todosLosDespachosCargados();
     const desdeMesBit = claveMesHaceN(mesesVisiblesBitacora - 1);
     let filaExtraBit = '';
     if (!hayFiltrosBit) {
-        filaExtraBit = filaCargarMesAnteriorLista(dbDespachos.map(t => claveMesTexto(t.fecha)), mesesVisiblesBitacora, 'mesesVisiblesBitacora++; renderTransporteDetail();', 8);
+        filaExtraBit = filaCargarMesAnteriorDespachos(mesesVisiblesBitacora, 'bitacora', 8);
     } else if (!dbDespachosHistorial && dbDespachos.length >= 1000) {
         filaExtraBit = `<tr><td colspan="8" style="padding:16px;text-align:center;"><button onclick="cargarViajesAntiguos()" style="background:#1e293b;color:#fff;border:none;padding:12px 24px;border-radius:12px;font-weight:900;font-size:12px;letter-spacing:.08em;text-transform:uppercase;cursor:pointer;">🔎 Buscar también en viajes antiguos</button></td></tr>`;
     }
@@ -10346,7 +10415,7 @@ async function ejecutarDespacho() {
 function imprimirTicketTermico(t, prevWindow = null) {
     // DEFENSIVO: Si t es solo un ID de texto (Ej: TKT-12345), buscamos el objeto completo en la base de datos
     if (typeof t === 'string') {
-        t = dbDespachos.find(x => x.idTicket === t);
+        t = buscarTicketDespacho(t); // También tickets antiguos consultados a la nube
     }
     
     // Si por alguna razón sigue sin ser válido o no tiene items, abortamos sin romper el sistema
@@ -10925,7 +10994,8 @@ function anularPedido(id) {
 
     // 2. Candado de Despachos Físicos
     const despachosAsociados = dbDespachos.filter(d => String(d.orderId).trim() === String(id).trim());
-    if (despachosAsociados.length > 0) {
+    const tieneEntregas = o && (o.items || []).some(it => (parseFloat(it.entregado) || 0) > 0.001); // Por si sus despachos son antiguos
+    if (despachosAsociados.length > 0 || tieneEntregas) {
         alert(`🛑 ACCIÓN BLOQUEADA:\n\nEl pedido ${id} NO se puede anular porque ya tiene material despachado y entregado al cliente.\n\nSi necesitas hacer una devolución, debes realizar el ajuste de forma manual.`);
         return;
     }
@@ -12562,10 +12632,8 @@ function imprimirLiquidacionPDF(id) {
 // EDICIÓN DE CHOFERES EN DESPACHOS (SOLO ADMIN)
 // ===============================================
 function editarChoferDespacho(idTicket) {
-    const tIndex = dbDespachos.findIndex(x => x.idTicket === idTicket);
-    if (tIndex === -1) return alert("Ticket no encontrado.");
-    
-    const t = dbDespachos[tIndex];
+    const t = buscarTicketDespacho(idTicket); // También tickets antiguos consultados a la nube
+    if (!t) return alert("Ticket no encontrado.");
     
     // Candado de seguridad para contabilidad
     if (t.estadoFlete === 'PAGADO' || t.estadoFlete === 'EN LIQUIDACIÓN') {
@@ -12608,10 +12676,15 @@ async function robotLimpiadorDespachos() {
     showToast("Iniciando auditoría de despachos... Por favor espera.");
     let pedidosCorregidos = 0;
 
+    // IMPORTANTE: se consultan TODOS los despachos de la historia (en memoria solo están los últimos 1.000)
+    let todosLosTickets;
+    try { todosLosTickets = await obtenerTodosLosDespachosNube(); }
+    catch (err) { console.error(err); return alert("❌ No se pudo consultar el historial completo de despachos. No se modificó ningún pedido."); }
+
     // Recorremos todos los pedidos actuales
     for (let o of orders) {
         // Buscamos todos los tickets de despacho reales que le pertenecen a este pedido
-        const ticketsDelPedido = dbDespachos.filter(t => t.orderId === o.id);
+        const ticketsDelPedido = todosLosTickets.filter(t => t.orderId === o.id);
         
         if (ticketsDelPedido.length > 0) {
             let huboCambios = false;
@@ -13150,7 +13223,7 @@ async function robotAuditorMateriaPrima() {
     }
 }
 
-function generarCierreMensualExcel() {
+async function generarCierreMensualExcel() {
     const input = prompt("📅 CIERRE MENSUAL CONTABLE\n\nIngrese el mes y año que desea exportar en formato MM/AAAA\nEjemplo para julio de 2026: 07/2026");
     if(!input) return;
 
@@ -13235,7 +13308,16 @@ function generarCierreMensualExcel() {
 
     // HOJA 3: DESPACHOS
     let dataDespachos = [];
-    dbDespachos.filter(d => esDelMes(d.fecha)).forEach(t => {
+    let despachosParaExcel = dbDespachos;
+    if (dbDespachos.length >= 1000) { // El mes podría no estar en memoria: se consulta a la nube
+        const tIniMesX = new Date(parseInt(anioStr, 10), parseInt(mesStr, 10) - 1, 1).getTime();
+        const tFinMesX = new Date(parseInt(anioStr, 10), parseInt(mesStr, 10), 1).getTime();
+        try {
+            const snapX = await db.collection("despachos_tickets").where("timestamp", ">=", tIniMesX).where("timestamp", "<", tFinMesX).get();
+            despachosParaExcel = []; snapX.forEach(d => despachosParaExcel.push(d.data()));
+        } catch (err) { console.error(err); return alert("❌ No se pudieron consultar los despachos de ese mes. Revise su conexión."); }
+    }
+    despachosParaExcel.filter(d => esDelMes(d.fecha)).forEach(t => {
         t.items.forEach(it => {
             dataDespachos.push({
                 "TICKET": t.idTicket,
@@ -13447,7 +13529,9 @@ async function robotRenombrarPedido() {
         });
 
         // 4. Actualizar Despachos
-        dbDespachos.filter(d => d.orderId === idViejo).forEach(d => {
+        const snapTicketsViejo = await db.collection("despachos_tickets").where("orderId", "==", idViejo).get(); // Todos, no solo los últimos 1.000
+        const ticketsViejo = []; snapTicketsViejo.forEach(x => ticketsViejo.push(x.data()));
+        ticketsViejo.forEach(d => {
             d.orderId = idNuevo;
             batch.set(db.collection("despachos_tickets").doc(String(d.idTicket).replace(/\//g, '-')), d);
         });
@@ -13854,7 +13938,10 @@ async function robotRecuperarLiquidaciones() {
     let recuperadas = 0;
     
     // Busca viajes que ya fueron marcados como en liquidación o pagados
-    const viajesLiquidados = dbDespachos.filter(d => d.estadoFlete === 'EN LIQUIDACIÓN' || d.estadoFlete === 'PAGADO');
+    let todosLosViajes;
+    try { todosLosViajes = await obtenerTodosLosDespachosNube(); } // Todos, no solo los últimos 1.000
+    catch (err) { console.error(err); return alert("❌ No se pudo consultar el historial completo de despachos."); }
+    const viajesLiquidados = todosLosViajes.filter(d => d.estadoFlete === 'EN LIQUIDACIÓN' || d.estadoFlete === 'PAGADO');
     
     // Evita duplicar los que SÍ existen
     let ticketsYaEnLiquidacion = new Set();
