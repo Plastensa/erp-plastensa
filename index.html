@@ -6985,12 +6985,30 @@ async function obtenerTicketDespachoNube(idTicket) { // Busca el ticket en memor
     }
 }
 
+function msFechaTicket(t) { // Momento del despacho: su estampa de tiempo o, si no la tiene, la fecha escrita "15/7/2026, 9:05:00"
+    if (Number(t.timestamp)) return Number(t.timestamp);
+    const s = String(t.fecha || '');
+    const p = s.split(',')[0].trim().split('/');
+    if (p.length !== 3) return 0;
+    let hh = 0, mi = 0, se = 0;
+    const m = s.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([ap])?/i);
+    if (m) {
+        hh = Number(m[1]); mi = Number(m[2]); se = Number(m[3] || 0);
+        const ap = (m[4] || '').toLowerCase();
+        if (ap === 'p' && hh < 12) hh += 12;
+        if (ap === 'a' && hh === 12) hh = 0;
+    }
+    return new Date(Number(p[2]), Number(p[1]) - 1, Number(p[0]), hh, mi, se).getTime() || 0;
+}
+function ordenarTicketsPorFecha(lista) { // Más reciente primero
+    return lista.sort((a, b) => (msFechaTicket(b) - msFechaTicket(a)) || String(b.idTicket).localeCompare(String(a.idTicket)));
+}
 function todosLosDespachosCargados() { // Memoria + meses antiguos consultados + búsqueda completa (sin repetir)
     const mapa = new Map();
     (dbDespachosHistorial || []).forEach(t => mapa.set(t.idTicket, t));
     dbDespachosAntiguos.forEach(t => mapa.set(t.idTicket, t));
     dbDespachos.forEach(t => mapa.set(t.idTicket, t)); // Lo más reciente manda
-    return [...mapa.values()].sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+    return ordenarTicketsPorFecha([...mapa.values()]);
 }
 function buscarTicketDespacho(idTicket) {
     return dbDespachos.find(x => x.idTicket === idTicket)
@@ -7548,21 +7566,8 @@ function filaCargarMesAnterior(meses, accionJs, columnas) {
     if(!matchTicket && !matchOrden && !matchCliente && !matchItems) return false; // <-- Actualizar
 }
         return true;
-    }).sort((a, b) => {
-        // Función ultra-precisa para convertir tu formato "DD/MM/YYYY, HH:MM:SS" a un valor ordenable
-        const parseFechaExacta = (fechaStr) => {
-            const partes = fechaStr.split(', ');
-            if (partes.length < 2) return new Date(fechaStr).getTime();
-            
-            const [dia, mes, ano] = partes[0].split('/');
-            const tiempo = partes[1]; // ej: "16:45:00"
-            // Se arma el string "YYYY-MM-DDTHH:MM:SS"
-            return new Date(`${ano}-${mes.padStart(2, '0')}-${dia.padStart(2, '0')}T${tiempo}`).getTime();
-        };
-
-        // Orden DESCENDENTE: El mayor (más reciente) va primero
-        return parseFechaExacta(b.fecha) - parseFechaExacta(a.fecha);
     });
+    ordenarTicketsPorFecha(filtrados); // Más reciente primero (también tickets antiguos sin estampa de tiempo)
     
     if(filtrados.length === 0) {
         tbody.innerHTML = `<tr><td colspan="10" class="p-8 text-center text-slate-400 font-bold italic">No hay despachos con estos filtros.</td></tr>` + filaMasDesp;
@@ -7833,7 +7838,7 @@ async function cargarViajesAntiguos() {
         showToast('🔎 Descargando viajes antiguos...');
         const snap = await db.collection("despachos_tickets").get();
         const todos = []; snap.forEach(d => todos.push(d.data()));
-        dbDespachosHistorial = todos.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+        dbDespachosHistorial = ordenarTicketsPorFecha(todos);
         showToast(`✅ ${todos.length} viajes disponibles para la búsqueda.`);
         renderTransporteDetail();
     } catch (err) {
