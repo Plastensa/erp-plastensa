@@ -15231,7 +15231,23 @@ async function migrarAsistenciaPorMes() {
             if (!/^\d{2}\/\d{4}$/.test(String(r.mes))) raros.push(String(r.mes));
             else (porMes[r.mes] = porMes[r.mes] || []).push(r);
         });
-        if (raros.length) return alert(`🛑 MIGRACIÓN DETENIDA\n\n${raros.length} registros tienen un mes con formato desconocido: ${[...new Set(raros)].join(', ')}\n\nNo se cambió nada. El ERP sigue funcionando como antes.`);
+        // Registros con un mes mal escrito (ej. "undefined/MES REABIERTO: 10/2026", de un error del ERP anterior a la v4).
+        // La planilla busca el mes exacto "10/2026", así que NUNCA los usó. Se guardan aparte para no perderlos.
+        const invalidos = todos.filter(r => !/^\d{2}\/\d{4}$/.test(String(r.mes)));
+        let comparacion = '';
+        if (invalidos.length) {
+            if (!confirm(`⚠️ Se encontraron ${invalidos.length} registros con un mes mal escrito:\n${[...new Set(raros)].join(', ')}\n\nVienen de un error del ERP anterior al reabrir un mes. La planilla NUNCA los usó (no afectan ningún sueldo).\n\nSe guardarán aparte, como respaldo, y la planilla seguirá calculando exactamente igual.\n\n¿Continuar con la migración?`)) return;
+            let iguales = 0, distintos = 0, sinPar = 0;
+            invalidos.forEach(r => {
+                const m = String(r.mes).match(/(\d{2}\/\d{4})\s*$/);
+                const valido = m ? todos.find(x => x.mes === m[1] && String(x.idEmp) === String(r.idEmp)) : null;
+                if (!valido) { sinPar++; return; }
+                const resumen = x => JSON.stringify([x.minAtraso, x.faltasInjus, x.faltasJus, x.bajasMedicas, x.marcas]);
+                if (resumen(valido) === resumen(r)) iguales++; else distintos++;
+            });
+            comparacion = `\n\nRegistros con mes mal escrito (guardados aparte): ${invalidos.length}\n• Iguales a la asistencia vigente de ese mes: ${iguales}\n• Distintos: ${distintos}\n• Sin registro vigente: ${sinPar}`;
+            if (distintos || sinPar) comparacion += `\n\n⚠️ Los distintos son correcciones que se hicieron al reabrir el mes pero que la planilla nunca tomó. Avisa al administrador del sistema para revisarlos.`;
+        }
         const meses = Object.keys(porMes);
 
         // 2. Copiar cada mes a su documento
@@ -15241,7 +15257,8 @@ async function migrarAsistenciaPorMes() {
             batch.set(db.collection("rrhh_asistencia").doc(claveDocAsistencia(mes)), { mes: mes, registros: JSON.stringify(porMes[mes]), actualizado: ahora, usuario: currentUser.name, origen: 'migracion' });
             if (++enLote === 400) { await batch.commit(); batch = db.batch(); enLote = 0; }
         }
-        if (enLote > 0) await batch.commit();
+        if (invalidos.length) batch.set(db.collection("rrhh_asistencia").doc("_registros_invalidos"), { mes: 'INVALIDOS', registros: JSON.stringify(invalidos), actualizado: ahora, usuario: currentUser.name, origen: 'migracion' });
+        if (enLote > 0 || invalidos.length) await batch.commit();
 
         // 3. Verificar: volver a leer cada mes desde la nube y comparar con el original
         const distintos = [];
@@ -15251,6 +15268,11 @@ async function migrarAsistenciaPorMes() {
             const copia = (s.exists && s.data().registros) ? s.data().registros : null;
             if (copia !== JSON.stringify(porMes[mes])) distintos.push(mes);
             else totalCopiado += JSON.parse(copia).length;
+        }
+        if (invalidos.length) {
+            const sI = await db.collection("rrhh_asistencia").doc("_registros_invalidos").get({ source: 'server' });
+            if (sI.exists && sI.data().registros === JSON.stringify(invalidos)) totalCopiado += invalidos.length;
+            else distintos.push('registros con mes mal escrito');
         }
         if (distintos.length || totalCopiado !== todos.length) {
             return alert(`🛑 MIGRACIÓN DETENIDA\n\nLa copia no coincide en: ${distintos.join(', ') || 'cantidad total de registros'}.\n\nEl ERP sigue usando el sistema anterior y no se perdió nada.`);
@@ -15264,7 +15286,7 @@ async function migrarAsistenciaPorMes() {
         // 5. Encender el interruptor
         await db.collection("rrhh_asistencia").doc("_estado").set({ migrado: true, fecha: ahora, usuario: currentUser.name, meses: meses.length, registros: todos.length });
         activarAsistenciaModoNuevo();
-        alert(`✅ MIGRACIÓN COMPLETADA\n\nMeses copiados: ${meses.length}\nRegistros (trabajador-mes) copiados: ${todos.length}\nVerificación: todo coincide.\n\nDesde ahora cada mes de asistencia se guarda en su propio documento. El documento antiguo queda intacto como respaldo.`);
+        alert(`✅ MIGRACIÓN COMPLETADA\n\nMeses copiados: ${meses.length}\nRegistros (trabajador-mes) copiados: ${todos.length}\nVerificación: todo coincide.${comparacion}\n\nDesde ahora cada mes de asistencia se guarda en su propio documento. El documento antiguo queda intacto como respaldo.`);
     } catch (err) {
         console.error('Error en la migración de asistencia:', err);
         alert("❌ La migración se interrumpió (" + ((err && err.code) || 'error') + "). El ERP sigue usando el sistema anterior. Puede volver a ejecutar el robot.");
