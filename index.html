@@ -2758,6 +2758,8 @@
 <button onclick="robotPrepararPedidos()" class="col-span-1 md:col-span-2 w-full bg-indigo-600 text-white px-8 py-6 rounded-xl font-black hover:bg-indigo-700 transition-colors flex flex-col items-center justify-center gap-3 shadow-lg">
     <span>🏷️ ROBOT: PREPARAR PEDIDOS Y ACTIVAR CARGA RÁPIDA</span>
 </button>
+<button onclick="robotFacturasSistemaAnterior()" class="col-span-1 md:col-span-2" style="background:#0f766e;color:#fff;border:none;padding:14px 16px;border-radius:12px;font-weight:900;font-size:11px;text-transform:uppercase;cursor:pointer;">🧾 Robot: marcar CF facturados con el sistema anterior</button>
+<button onclick="diagnosticoPedidosPendientes()" class="col-span-1 md:col-span-2" style="background:#eef2ff;color:#3730a3;border:none;padding:12px 16px;border-radius:12px;font-weight:900;font-size:11px;text-transform:uppercase;cursor:pointer;">🔎 Diagnóstico: ¿por qué hay tantos pedidos pendientes? (solo lectura)</button>
 <button onclick="desactivarCargaRapidaPedidos()" class="col-span-1 md:col-span-2" style="background:#e2e8f0;color:#475569;border:none;padding:12px 16px;border-radius:12px;font-weight:900;font-size:11px;text-transform:uppercase;cursor:pointer;">↩️ Desactivar carga rápida (volver a descargar todos los pedidos)</button>
 
                         </div>
@@ -5245,6 +5247,7 @@ const existingClientIndex = dbClients.findIndex(x => {
             qData.pagos = oldOrder.pagos || [];
             qData.pagoRechazado = oldOrder.pagoRechazado || false;
             qData.justificacionCredito = oldOrder.justificacionCredito || '';
+            if (oldOrder.facturadoExterno) qData.facturadoExterno = true; // Facturado en el sistema anterior
             
             // NUEVO: Marcamos el pedido como alterado y guardamos la hora del suceso
             qData.editado = true;
@@ -7162,7 +7165,7 @@ function pedidoConDespachoPendiente(o) {
 function pedidoConPendientes(o) { // Pago, factura (si es CF) o despacho pendiente
     if (pedidoAnulado(o)) return false;
     const pagoPendiente = o.estadoPago !== 'COMPLETO';
-    const facturaPendiente = o.type === 'CF' && !o.facturado;
+    const facturaPendiente = o.type === 'CF' && !o.facturado && !o.facturadoExterno; // facturadoExterno: facturado en el sistema anterior
     return pagoPendiente || facturaPendiente || pedidoConDespachoPendiente(o);
 }
 function filaCargarMesAnterior(meses, accionJs, columnas) {
@@ -7299,6 +7302,11 @@ function filaCargarMesAnterior(meses, accionJs, columnas) {
                             </span>
                             ${o.pdfBase64 ? `<button onclick="descargarFacturaSiatGuardada('${o.id}')" class="bg-blue-50 hover:bg-blue-100 text-blue-600 border border-blue-200 p-1.5 rounded-lg text-[9px] font-black shadow-sm transition-colors inline-flex items-center justify-center" title="Descargar PDF de Factura Oficial SIAT"><i data-lucide="download" class="w-3.5 h-3.5"></i></button>` : ''}
                             ${(currentUser && currentUser.role === 'ADMIN') ? `<button onclick="abrirModalAnularFactura('${o.id}')" class="bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 p-1.5 rounded-lg text-[9px] font-black shadow-sm transition-colors inline-flex items-center justify-center" title="Anular Factura Oficial en el SIAT"><i data-lucide="x-circle" class="w-3.5 h-3.5"></i></button>` : ''}
+                        `;
+                    } else if (o.facturadoExterno) {
+                        htmlBotonesSiat = `
+                            <div class="h-4 w-px bg-slate-300 mx-0.5"></div>
+                            <span class="bg-slate-100 text-slate-600 border border-slate-300 px-2 py-1 rounded-lg text-[9px] font-black shadow-sm inline-flex items-center gap-1 tracking-tight cursor-default" title="Facturado con el sistema anterior (fuera del ERP)">FACTURADO (SIST. ANTERIOR)</span>
                         `;
                     } else if (o.estadoSiat === 'PROCESANDO') {
                         htmlBotonesSiat = `
@@ -13737,7 +13745,7 @@ function calcularMesClavePedido(o) {
     return validas.length ? validas[validas.length - 1] : '9999-99'; // Sin fecha legible: siempre se descarga
 }
 function calcularPedidoAbierto(o) {
-    if ((o.pagos || []).some(p => !p.verificado) || o.pagoRechazado || o.estadoSiat) return true;
+    if ((o.pagos || []).some(p => !p.verificado) || o.pagoRechazado || o.estadoSiat === 'PROCESANDO') return true;
     if (pedidoAnulado(o)) return false;
     return pedidoConPendientes(o) || (Number(o.saldo) || 0) > 0.009 || o.status === 'PRODUCCION' || o.status === 'INVENTARIO';
 }
@@ -13984,6 +13992,108 @@ async function robotPrepararPedidos() {
         console.error('Error en el robot de pedidos:', err);
         alert("❌ El robot se interrumpió (" + ((err && err.code) || 'error') + "). La carga rápida no se activó o quedó como estaba. Puede volver a ejecutarlo.");
     }
+}
+// ROBOT (solo admin): CF facturados con el sistema anterior (antes del primer pedido facturado en el ERP)
+function numeroOrdenPedido(id) { // "PED-0101-10/2026" -> 202610 * 100000 + 101
+    const m = String(id || '').trim().toUpperCase().match(/^PED-(\d+)-(\d{1,2})\/(\d{4})$/);
+    return m ? (Number(m[3]) * 100 + Number(m[2])) * 100000 + Number(m[1]) : null;
+}
+async function robotFacturasSistemaAnterior() {
+    if (!currentUser || currentUser.role !== 'ADMIN') return alert("❌ Solo el administrador puede ejecutar este robot.");
+    const entrada = prompt("🧾 FACTURAS DEL SISTEMA ANTERIOR\n\nEscriba el número del PRIMER pedido que se facturó en este ERP.\nTodos los pedidos CF ANTERIORES a ese, que no tengan factura en el ERP, se marcarán como 'Facturado en el sistema anterior'.\n\nNo se toca ninguna factura, monto ni pago.\n(Para quitar esta marca de todos los pedidos, escriba DESHACER)", "PED-0101-10/2026");
+    if (!entrada) return;
+    const deshacer = entrada.trim().toUpperCase() === 'DESHACER';
+    const limite = deshacer ? null : numeroOrdenPedido(entrada);
+    if (!deshacer && !limite) return alert("❌ Formato incorrecto. Debe ser como PED-0101-10/2026");
+    const mesLimite = deshacer ? '' : `${String(limite).slice(0, 4)}-${String(limite).slice(4, 6)}`;
+    showToast('⏳ Revisando todos los pedidos...');
+    try {
+        const snap = await db.collection("pedidos").get({ source: 'server' });
+        const docs = []; snap.forEach(d => docs.push(d));
+        const elegidos = new Set(); let dudosos = [];
+        docs.forEach(d => {
+            const o = d.data();
+            if (deshacer) { if (o.facturadoExterno) elegidos.add(d.id); return; }
+            if (o.type !== 'CF' || o.facturado || o.facturadoExterno || pedidoAnulado(o)) return;
+            const n = numeroOrdenPedido(o.id);
+            if (n !== null) { if (n < limite) elegidos.add(d.id); return; }
+            const k = claveMesPedido(o); // Números con otro formato: se decide por el mes
+            if (k && k < mesLimite) elegidos.add(d.id);
+            else if (k === mesLimite) dudosos.push(o.id);
+        });
+        if (!elegidos.size) return alert(deshacer ? "ℹ️ Ningún pedido tiene la marca." : "ℹ️ No hay pedidos CF sin factura anteriores a " + entrada.trim() + ".");
+        const ids = docs.filter(d => elegidos.has(d.id)).map(d => d.data()).sort(ordenarPedidosRecientesPrimero).map(o => o.id);
+        if (!confirm(deshacer
+            ? `↩️ Se quitará la marca 'Facturado en el sistema anterior' de ${elegidos.size} pedidos.\n\n¿Continuar?`
+            : `🧾 Se marcarán ${elegidos.size} pedidos CF como 'Facturado en el sistema anterior'.\n\nDesde: ${ids[ids.length - 1]}\nHasta: ${ids[0]}${dudosos.length ? `\n\nNo se tocan ${dudosos.length} pedidos del mismo mes con número de otro formato: ${dudosos.slice(0, 10).join(', ')}` : ''}\n\n¿Continuar?`)) return;
+
+        // Se escriben la marca y las marcas de carga rápida (estas últimas se corrigen en todos los pedidos que lo necesiten)
+        let batch = db.batch(), enLote = 0, marcados = 0, corregidos = 0;
+        for (const d of docs) {
+            const o = d.data();
+            const cambia = elegidos.has(d.id);
+            if (cambia) o.facturadoExterno = !deshacer;
+            const abierto = calcularPedidoAbierto(o), mesClave = calcularMesClavePedido(o);
+            if (!cambia && o.abierto === abierto && o.mesClave === mesClave) continue;
+            const datos = { abierto: abierto, mesClave: mesClave };
+            if (cambia) { datos.facturadoExterno = !deshacer; marcados++; } else corregidos++;
+            batch.update(d.ref, datos);
+            if (++enLote === 400) { await batch.commit(); batch = db.batch(); enLote = 0; }
+        }
+        if (enLote > 0) await batch.commit();
+
+        // Verificación (si alguien modificó un pedido mientras tanto, se corrige con transacción)
+        const snap2 = await db.collection("pedidos").get({ source: 'server' });
+        const lista2 = []; let abiertos = 0, faltan = 0;
+        snap2.forEach(d => {
+            const o = d.data(); lista2.push(o);
+            if (elegidos.has(d.id) && !!o.facturadoExterno === deshacer) faltan++;
+            if (calcularPedidoAbierto(o)) abiertos++;
+        });
+        await revisarMarcasPedidos(lista2);
+        if (faltan) return alert(`⚠️ ${faltan} pedidos no quedaron marcados. Vuelva a ejecutar el robot.`);
+        alert(`✅ LISTO\n\n${deshacer ? 'Marcas quitadas' : "Pedidos marcados como 'Facturado en el sistema anterior'"}: ${marcados}\nOtras marcas de carga rápida corregidas: ${corregidos}\n\nPedidos con algo pendiente ahora: ${abiertos}\n\n(Puede ver el detalle con el botón de Diagnóstico)`);
+    } catch (err) {
+        console.error('Error en el robot de facturas del sistema anterior:', err);
+        alert("❌ El robot se interrumpió (" + ((err && err.code) || 'error') + "). Puede volver a ejecutarlo sin problema.");
+    }
+}
+
+// DIAGNÓSTICO (solo lectura): por qué los pedidos figuran con algo pendiente
+function motivosPedidoAbierto(o) {
+    const m = [];
+    if ((o.pagos || []).some(p => !p.verificado)) m.push('Pago sin verificar');
+    if (o.pagoRechazado) m.push('Pago rechazado');
+    if (o.estadoSiat === 'PROCESANDO') m.push('Factura SIAT en duda');
+    if (pedidoAnulado(o)) return m;
+    if ((Number(o.saldo) || 0) > 0.009 || o.estadoPago !== 'COMPLETO') m.push('Saldo por cobrar');
+    if (o.type === 'CF' && !o.facturado && !o.facturadoExterno) m.push('CF sin factura');
+    if (pedidoConDespachoPendiente(o)) m.push('Material por entregar');
+    if (!m.length && (o.status === 'PRODUCCION' || o.status === 'INVENTARIO')) m.push('Estado ' + o.status + ' (sin otro pendiente)');
+    return m;
+}
+function diagnosticoPedidosPendientes() {
+    if (!currentUser || currentUser.role !== 'ADMIN') return alert("❌ Solo el administrador.");
+    const lista = modoPedidos === 'parcial' ? [...pedidosMapaA.values()] : orders.filter(o => calcularPedidoAbierto(o));
+    const reciente = claveMesHaceN(1), seisMeses = claveMesHaceN(6);
+    const tramo = o => { const k = claveMesPedido(o); return k >= reciente ? 'reciente' : (k >= seisMeses ? 'medio' : 'antiguo'); };
+    const conteo = {}; const tramos = { reciente: 0, medio: 0, antiguo: 0 };
+    const filas = [];
+    lista.forEach(o => {
+        const t = tramo(o); tramos[t]++;
+        const mot = motivosPedidoAbierto(o);
+        mot.forEach(x => { conteo[x] = conteo[x] || { reciente: 0, medio: 0, antiguo: 0 }; conteo[x][t]++; });
+        filas.push([o.id, o.date, o.client, o.vendedorInterno || '', o.type || '', o.status || '', Number(o.total || 0).toFixed(2), Number(o.saldo || 0).toFixed(2), t === 'reciente' ? 'Este mes o el anterior' : (t === 'medio' ? '2 a 6 meses' : 'Más de 6 meses'), mot.join(' + ')]);
+    });
+    const lineas = Object.keys(conteo).sort((a, b) => (conteo[b].medio + conteo[b].antiguo) - (conteo[a].medio + conteo[a].antiguo))
+        .map(x => `• ${x}: ${conteo[x].reciente + conteo[x].medio + conteo[x].antiguo}  (más de 6 meses: ${conteo[x].antiguo} | 2-6 meses: ${conteo[x].medio} | recientes: ${conteo[x].reciente})`);
+    const csv = '﻿' + [['PEDIDO', 'FECHA', 'CLIENTE', 'VENDEDOR', 'TIPO', 'ESTADO', 'TOTAL', 'SALDO', 'ANTIGUEDAD', 'MOTIVO PENDIENTE']]
+        .concat(filas).map(f => f.map(c => `"${String(c).replace(/"/g, '""')}"`).join(';')).join('\n');
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    link.download = `Pedidos_pendientes_${claveMesHaceN(0)}.csv`;
+    document.body.appendChild(link); link.click(); document.body.removeChild(link);
+    alert(`🔎 PEDIDOS CON ALGO PENDIENTE: ${lista.length}\n\nPor antigüedad:\n• Este mes o el anterior: ${tramos.reciente}\n• De 2 a 6 meses: ${tramos.medio}\n• Más de 6 meses: ${tramos.antiguo}\n\nMotivos (un pedido puede tener varios):\n${lineas.join('\n')}\n\nSe descargó el detalle en Excel (CSV). No se modificó nada.`);
 }
 async function desactivarCargaRapidaPedidos() {
     if (!currentUser || currentUser.role !== 'ADMIN') return alert("❌ Solo el administrador puede hacer esto.");
