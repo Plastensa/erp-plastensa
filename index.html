@@ -3047,6 +3047,7 @@
                             <button onclick="reabrirMesZKTeco()" class="bg-yellow-500 text-slate-900 px-4 py-3 rounded-xl font-black text-xs uppercase shadow-md hover:bg-yellow-600 transition-colors flex items-center gap-2"><i data-lucide="edit" class="w-4 h-4"></i> REABRIR Y EDITAR ZKTECO</button>
                             <button onclick="exportarPlanillaBancoCSV()" class="bg-slate-900 text-white px-4 py-3 rounded-xl font-black text-xs uppercase shadow-md hover:bg-slate-800 transition-colors flex items-center gap-2"><i data-lucide="download" class="w-4 h-4"></i> TXT BANCO</button>
 			<button onclick="rechazarPlanillaMensual()" class="bg-red-600 text-white px-4 py-3 rounded-xl font-black text-xs uppercase shadow-md hover:bg-red-700 transition-colors flex items-center gap-2"><i data-lucide="x-octagon" class="w-4 h-4"></i> RECHAZAR PLANILLA</button>
+			<button id="btn-asistencia-sistema" onclick="botonSistemaAsistencia()" style="display:none;border:none;padding:12px 16px;border-radius:12px;font-weight:900;font-size:11px;text-transform:uppercase;cursor:pointer;">🗂️ Migrar asistencia por mes</button>
                         </div>
                     </div>
 			<!-- NUEVO: MÓDULO DE VALES Y ANTICIPOS -->
@@ -3473,6 +3474,13 @@
         // No se guarda una parte de los datos hasta que haya terminado de cargar desde la nube.
         let productosCargados = false;
         let rrhhCargado = false;
+        // ASISTENCIA POR MES: 'antiguo' = todo en el documento datos_rrhh; 'nuevo' = un documento por mes en rrhh_asistencia
+        let asistenciaModo = null;              // null mientras no se sabe
+        let estadoAsistenciaConfirmado = false; // true cuando la nube confirmó el modo
+        let desuscribirDatosRRHH = null;        // Para apagar el radar antiguo al pasar al modo nuevo
+        let escucharDatosRRHHAntiguo = null;    // Función que enciende el radar antiguo (se define en iniciarRadar)
+        let escuchasAsistenciaMes = {};         // "2026-11" -> función para apagar el radar de ese mes
+        let asistenciaMesCargado = {};          // "11/2026" -> true cuando la nube confirmó ese mes
         let erroresGuardado = {};
         // Los datos que vienen de la memoria local se muestran al instante, pero no se guarda
         // ni se numera nada hasta que la nube confirme que son los datos actuales.
@@ -3576,7 +3584,7 @@
             }
 
             // 5. Solo guardamos Asistencias y Boletas si hubo un cambio
-            if (rrhhCargado && paqueteRRHH !== ultimaVezGuardado.rrhh) {
+            if (rrhhCargado && asistenciaModo === 'antiguo' && paqueteRRHH !== ultimaVezGuardado.rrhh) { // En modo nuevo cada mes se guarda aparte
                 db.collection("plastensa_erp").doc("datos_rrhh").set({
                     dbAsistenciaAuditada: JSON.stringify(dbAsistenciaAuditada),
                     dbBoletasEmitidas: JSON.stringify(dbBoletasEmitidas)
@@ -4100,8 +4108,9 @@ function iniciarRadar(userEmail) {
         dbMemorandums = tempMem;
     });
 
-    // RADAR PARA ASISTENCIA Y BOLETAS (SE MANTIENE AQUÍ TEMPORALMENTE)
-    db.collection("plastensa_erp").doc("datos_rrhh").onSnapshot({ includeMetadataChanges: true }, (doc) => {
+    // RADAR PARA ASISTENCIA Y BOLETAS EN EL DOCUMENTO ANTIGUO (versión 16: se enciende solo en modo antiguo)
+    escucharDatosRRHHAntiguo = () => db.collection("plastensa_erp").doc("datos_rrhh").onSnapshot({ includeMetadataChanges: true }, (doc) => {
+        if (asistenciaModo !== 'antiguo') return;
         if (doc.exists) { 
             const data = doc.data();
             const firma = String(data.dbAsistenciaAuditada) + '|' + String(data.dbBoletasEmitidas);
@@ -4114,6 +4123,17 @@ function iniciarRadar(userEmail) {
             if (!doc.metadata.fromCache) rrhhCargado = true; // Solo con datos confirmados por la nube
             if(cambio && currentUser && typeof renderPlanillaGeneral === 'function') renderPlanillaGeneral(); 
         }
+    });
+
+    // RADAR DEL INTERRUPTOR DE ASISTENCIA: decide si se usa el documento antiguo o un documento por mes
+    db.collection("rrhh_asistencia").doc("_estado").onSnapshot({ includeMetadataChanges: true }, (doc) => {
+        const migrado = doc.exists && doc.data().migrado === true;
+        if (!doc.metadata.fromCache) estadoAsistenciaConfirmado = true;
+        if (migrado) activarAsistenciaModoNuevo(); else activarAsistenciaModoAntiguo();
+    }, (err) => { // Sin permiso (usuarios que no son de RRHH) o error: se queda todo como antes
+        console.warn('Interruptor de asistencia no disponible:', err);
+        estadoAsistenciaConfirmado = true;
+        activarAsistenciaModoAntiguo();
     });
 
     // RADAR MÓDULO RRHH: BONOS
@@ -13472,7 +13492,7 @@ async function ejecutarRespaldoDiarioNube() {
             "clientes", "caja_general", "facturas_emitidas", "liquidaciones",
             "silos_estado", "silos_historial", "exp_jarritas", "productos",
             "rrhh_directorio", "rrhh_anticipos", "rrhh_bonos", "rrhh_feriados",
-            "rrhh_memorandums", "rrhh_pagos_sueldos", "rrhh_vacaciones"
+            "rrhh_memorandums", "rrhh_pagos_sueldos", "rrhh_vacaciones", "rrhh_asistencia"
         ];
 
         const backupData = {
@@ -15026,7 +15046,7 @@ function aplicarJustificacionGlobal() {
     }
 }
 
-function guardarAuditoriaAsistencia() {
+async function guardarAuditoriaAsistencia() {
     if(Object.keys(tempAsistenciaZK).length === 0) return alert("No hay datos que guardar.");
     if(!confirm("¿Está seguro de procesar y consolidar esta información para el cálculo de sueldos?")) return;
 
@@ -15080,6 +15100,17 @@ function guardarAuditoriaAsistencia() {
         });
     }
 
+    // Versión 16: confirmar con la nube si la asistencia se guarda por mes o en el documento antiguo
+    let modoAsis;
+    try { modoAsis = await modoAsistenciaActual(); }
+    catch (err) { console.error(err); return alert("❌ No se pudo conectar con la nube. La asistencia NO se guardó. Revise su internet e intente de nuevo (los datos siguen en pantalla)."); }
+    if (modoAsis === 'nuevo') {
+        try { await guardarAsistenciaMesNube(mesAnio, resumenMes); }
+        catch (err) { console.error(err); return alert(`❌ La asistencia de ${mesAnio} NO se guardó en la nube. Revise su internet e intente de nuevo (los datos siguen en pantalla).`); }
+        showToast(`Asistencia de ${mesAnio} guardada. Ve a Planilla para ver los cálculos.`);
+        return;
+    }
+
     // Guardar en la base de datos reemplazando si ya existía el mismo mes
     resumenMes.forEach(resNuevo => {
         const idx = dbAsistenciaAuditada.findIndex(x => x.idEmp === resNuevo.idEmp && x.mes === resNuevo.mes);
@@ -15095,9 +15126,181 @@ function guardarAuditoriaAsistencia() {
 // MÓDULO RRHH: PLANILLA DE SUELDOS Y DESCUENTOS
 // =========================================================
 
+// =========================================================
+// ASISTENCIA POR MES (versión 16)
+// Antes: toda la asistencia en un solo documento (datos_rrhh), que tiene límite de 1 MB.
+// Ahora: un documento por mes en la colección rrhh_asistencia ("2026-11", "2026-12", ...).
+// El documento rrhh_asistencia/_estado es el interruptor: mientras no diga migrado = true, todo funciona como antes.
+// =========================================================
+function claveDocAsistencia(mesAnio) { // "11/2026" -> "2026-11"
+    const [m, a] = String(mesAnio).split('/');
+    return `${a}-${m}`;
+}
+function activarAsistenciaModoAntiguo() {
+    if (asistenciaModo === 'antiguo') return;
+    Object.values(escuchasAsistenciaMes).forEach(apagar => apagar());
+    escuchasAsistenciaMes = {}; asistenciaMesCargado = {};
+    if (asistenciaModo === 'nuevo') { dbAsistenciaAuditada = []; ultimaFirmaRRHH = null; rrhhCargado = false; }
+    asistenciaModo = 'antiguo';
+    if (!desuscribirDatosRRHH && escucharDatosRRHHAntiguo) desuscribirDatosRRHH = escucharDatosRRHHAntiguo();
+    if (currentUser && typeof renderPlanillaGeneral === 'function') renderPlanillaGeneral();
+}
+function activarAsistenciaModoNuevo() {
+    if (asistenciaModo === 'nuevo') return;
+    asistenciaModo = 'nuevo';   // Primero: así save() deja de escribir el documento antiguo
+    rrhhCargado = false;
+    if (desuscribirDatosRRHH) { desuscribirDatosRRHH(); desuscribirDatosRRHH = null; }
+    dbAsistenciaAuditada = [];  // Se cargará mes por mes
+    if (currentUser && typeof renderPlanillaGeneral === 'function') renderPlanillaGeneral();
+}
+async function modoAsistenciaActual() { // Antes de guardar: se confirma con la nube qué modo está activo
+    if (!estadoAsistenciaConfirmado) {
+        try {
+            const d = await db.collection("rrhh_asistencia").doc("_estado").get({ source: 'server' });
+            estadoAsistenciaConfirmado = true;
+            if (d.exists && d.data().migrado === true) activarAsistenciaModoNuevo(); else activarAsistenciaModoAntiguo();
+        } catch (err) {
+            if (err && err.code === 'permission-denied') { estadoAsistenciaConfirmado = true; activarAsistenciaModoAntiguo(); }
+            else throw err;
+        }
+    }
+    return asistenciaModo;
+}
+function escucharAsistenciaMes(mesAnio) { // Radar de un solo mes (se enciende al elegir el mes en la Planilla)
+    if (asistenciaModo !== 'nuevo') return;
+    const clave = claveDocAsistencia(mesAnio);
+    if (escuchasAsistenciaMes[clave]) return;
+    escuchasAsistenciaMes[clave] = db.collection("rrhh_asistencia").doc(clave).onSnapshot({ includeMetadataChanges: true }, (doc) => {
+        if (asistenciaModo !== 'nuevo') return;
+        const registros = (doc.exists && doc.data().registros) ? JSON.parse(doc.data().registros) : [];
+        dbAsistenciaAuditada = dbAsistenciaAuditada.filter(a => a.mes !== mesAnio).concat(registros);
+        if (!doc.metadata.fromCache) asistenciaMesCargado[mesAnio] = true;
+        if (currentUser && typeof renderPlanillaGeneral === 'function') renderPlanillaGeneral();
+    }, (err) => console.error('Error al leer la asistencia de ' + mesAnio + ':', err));
+}
+function asistenciaMesListo(mesAnio) { // En modo nuevo: ¿ya llegó ese mes desde la nube?
+    if (asistenciaModo !== 'nuevo') return true;
+    escucharAsistenciaMes(mesAnio);
+    return !!asistenciaMesCargado[mesAnio] || dbAsistenciaAuditada.some(a => a.mes === mesAnio);
+}
+async function guardarAsistenciaMesNube(mesAnio, resumenMes) { // Modo nuevo: guarda solo el documento de ese mes
+    const ref = db.collection("rrhh_asistencia").doc(claveDocAsistencia(mesAnio));
+    const snap = await ref.get({ source: 'server' }); // Lo último guardado de ese mes, por si otro usuario lo cambió
+    const registros = (snap.exists && snap.data().registros) ? JSON.parse(snap.data().registros) : [];
+    resumenMes.forEach(resNuevo => { // Igual que antes: reemplaza al trabajador si ya existía en ese mes
+        const idx = registros.findIndex(x => x.idEmp === resNuevo.idEmp && x.mes === resNuevo.mes);
+        if (idx > -1) registros[idx] = resNuevo;
+        else registros.push(resNuevo);
+    });
+    await ref.set({ mes: mesAnio, registros: JSON.stringify(registros), actualizado: Date.now(), usuario: currentUser ? currentUser.name : '' });
+    dbAsistenciaAuditada = dbAsistenciaAuditada.filter(a => a.mes !== mesAnio).concat(registros);
+}
+function botonSistemaAsistencia() {
+    if (asistenciaModo === 'nuevo') revertirAsistenciaPorMes();
+    else migrarAsistenciaPorMes();
+}
+function actualizarBotonSistemaAsistencia() {
+    const btn = document.getElementById('btn-asistencia-sistema');
+    if (!btn) return;
+    const esAdmin = currentUser && currentUser.role === 'ADMIN';
+    btn.style.display = (esAdmin && asistenciaModo) ? '' : 'none';
+    btn.innerHTML = asistenciaModo === 'nuevo' ? '↩️ Volver asistencia al sistema anterior' : '🗂️ Migrar asistencia por mes';
+    btn.style.background = asistenciaModo === 'nuevo' ? '#e2e8f0' : '#7c3aed';
+    btn.style.color = asistenciaModo === 'nuevo' ? '#475569' : '#fff';
+}
+
+// ROBOT DE MIGRACIÓN (una sola vez, solo admin): copia cada mes del documento antiguo a su propio documento
+async function migrarAsistenciaPorMes() {
+    if (!currentUser || currentUser.role !== 'ADMIN') return alert("❌ Solo el administrador puede ejecutar la migración.");
+    let modo;
+    estadoAsistenciaConfirmado = false; // Se vuelve a preguntar a la nube, sin confiar en la memoria
+    try { modo = await modoAsistenciaActual(); } catch (e) { return alert("❌ No hay conexión con la nube. Intente de nuevo con internet."); }
+    if (modo === 'nuevo') return alert("ℹ️ La asistencia ya está separada por mes.");
+    if (!confirm("🗂️ MIGRAR ASISTENCIA POR MES\n\nEl robot copiará cada mes de asistencia a su propio documento y verificará que la copia sea idéntica.\n\n• El documento antiguo NO se borra (queda como respaldo).\n• Si algo no coincide, el robot se detiene y el ERP sigue como antes.\n\nANTES DE CONTINUAR: las demás personas de RRHH deben tener el ERP cerrado o recién recargado, y nadie debe estar aprobando asistencia.\n\n¿Iniciar la migración?")) return;
+
+    showToast('⏳ Migrando asistencia... no cierres el ERP.');
+    try {
+        const refRRHH = db.collection("plastensa_erp").doc("datos_rrhh");
+        const doc1 = await refRRHH.get({ source: 'server' });
+        const textoOriginal = (doc1.exists && doc1.data().dbAsistenciaAuditada) ? doc1.data().dbAsistenciaAuditada : '[]';
+        const todos = JSON.parse(textoOriginal);
+
+        // 1. Agrupar por mes ("11/2026")
+        const porMes = {}; const raros = [];
+        todos.forEach(r => {
+            if (!/^\d{2}\/\d{4}$/.test(String(r.mes))) raros.push(String(r.mes));
+            else (porMes[r.mes] = porMes[r.mes] || []).push(r);
+        });
+        if (raros.length) return alert(`🛑 MIGRACIÓN DETENIDA\n\n${raros.length} registros tienen un mes con formato desconocido: ${[...new Set(raros)].join(', ')}\n\nNo se cambió nada. El ERP sigue funcionando como antes.`);
+        const meses = Object.keys(porMes);
+
+        // 2. Copiar cada mes a su documento
+        const ahora = Date.now();
+        let batch = db.batch(), enLote = 0;
+        for (const mes of meses) {
+            batch.set(db.collection("rrhh_asistencia").doc(claveDocAsistencia(mes)), { mes: mes, registros: JSON.stringify(porMes[mes]), actualizado: ahora, usuario: currentUser.name, origen: 'migracion' });
+            if (++enLote === 400) { await batch.commit(); batch = db.batch(); enLote = 0; }
+        }
+        if (enLote > 0) await batch.commit();
+
+        // 3. Verificar: volver a leer cada mes desde la nube y comparar con el original
+        const distintos = [];
+        let totalCopiado = 0;
+        for (const mes of meses) {
+            const s = await db.collection("rrhh_asistencia").doc(claveDocAsistencia(mes)).get({ source: 'server' });
+            const copia = (s.exists && s.data().registros) ? s.data().registros : null;
+            if (copia !== JSON.stringify(porMes[mes])) distintos.push(mes);
+            else totalCopiado += JSON.parse(copia).length;
+        }
+        if (distintos.length || totalCopiado !== todos.length) {
+            return alert(`🛑 MIGRACIÓN DETENIDA\n\nLa copia no coincide en: ${distintos.join(', ') || 'cantidad total de registros'}.\n\nEl ERP sigue usando el sistema anterior y no se perdió nada.`);
+        }
+
+        // 4. Confirmar que nadie guardó asistencia mientras se copiaba
+        const doc2 = await refRRHH.get({ source: 'server' });
+        const textoFinal = (doc2.exists && doc2.data().dbAsistenciaAuditada) ? doc2.data().dbAsistenciaAuditada : '[]';
+        if (textoFinal !== textoOriginal) return alert("🛑 MIGRACIÓN DETENIDA\n\nAlguien guardó asistencia mientras se copiaba. El ERP sigue como antes. Vuelva a ejecutar el robot.");
+
+        // 5. Encender el interruptor
+        await db.collection("rrhh_asistencia").doc("_estado").set({ migrado: true, fecha: ahora, usuario: currentUser.name, meses: meses.length, registros: todos.length });
+        activarAsistenciaModoNuevo();
+        alert(`✅ MIGRACIÓN COMPLETADA\n\nMeses copiados: ${meses.length}\nRegistros (trabajador-mes) copiados: ${todos.length}\nVerificación: todo coincide.\n\nDesde ahora cada mes de asistencia se guarda en su propio documento. El documento antiguo queda intacto como respaldo.`);
+    } catch (err) {
+        console.error('Error en la migración de asistencia:', err);
+        alert("❌ La migración se interrumpió (" + ((err && err.code) || 'error') + "). El ERP sigue usando el sistema anterior. Puede volver a ejecutar el robot.");
+    }
+}
+
+// VOLVER AL SISTEMA ANTERIOR (solo admin): devuelve todos los meses al documento antiguo, incluidos los guardados después de migrar
+async function revertirAsistenciaPorMes() {
+    if (!currentUser || currentUser.role !== 'ADMIN') return alert("❌ Solo el administrador puede hacer esto.");
+    if (!confirm("↩️ VOLVER AL SISTEMA ANTERIOR\n\nToda la asistencia (incluida la aprobada después de la migración) se volverá a guardar en el documento único antiguo, y el ERP volverá a funcionar como antes de la versión 16.\n\nUse esto solo si notó algún problema. ¿Continuar?")) return;
+    showToast('⏳ Devolviendo la asistencia al sistema anterior...');
+    try {
+        const est = await db.collection("rrhh_asistencia").doc("_estado").get({ source: 'server' });
+        if (!(est.exists && est.data().migrado === true)) { activarAsistenciaModoAntiguo(); return alert("ℹ️ La asistencia ya está en el sistema anterior."); }
+        const snap = await db.collection("rrhh_asistencia").get({ source: 'server' });
+        let todos = [];
+        snap.forEach(d => { if (d.id !== '_estado' && d.data().registros) todos = todos.concat(JSON.parse(d.data().registros)); });
+        const texto = JSON.stringify(todos);
+        if (texto.length > 900000) return alert("🛑 No se puede volver: la asistencia ya no entra en el documento antiguo (límite de 1 MB). No se cambió nada.");
+        const refRRHH = db.collection("plastensa_erp").doc("datos_rrhh");
+        await refRRHH.set({ dbAsistenciaAuditada: texto }, { merge: true });
+        const verif = await refRRHH.get({ source: 'server' });
+        if (verif.data().dbAsistenciaAuditada !== texto) return alert("🛑 La copia no coincide. El ERP sigue en el sistema por mes; no se perdió nada.");
+        await db.collection("rrhh_asistencia").doc("_estado").set({ migrado: false, fechaReversion: Date.now(), usuario: currentUser.name }, { merge: true });
+        activarAsistenciaModoAntiguo();
+        alert(`✅ Listo. ${todos.length} registros devueltos al sistema anterior.`);
+    } catch (err) {
+        console.error('Error al revertir la asistencia:', err);
+        alert("❌ No se pudo completar (" + ((err && err.code) || 'error') + "). No se cambió el modo del ERP.");
+    }
+}
+
 function renderPlanillaGeneral() {
     const tbody = document.getElementById('rrhh-planilla-body');
     const filtroMes = document.getElementById('planilla-filtro-mes').value;
+    actualizarBotonSistemaAsistencia();
     if (!tbody) return;
 
     if (!filtroMes) {
@@ -15107,6 +15310,10 @@ function renderPlanillaGeneral() {
 
     const [anioFiltro, mesFiltro] = filtroMes.split('-');
     const mesAnio = `${mesFiltro}/${anioFiltro}`; 
+    if (!asistenciaMesListo(mesAnio)) { // Modo por mes: se pide este mes a la nube y se dibuja cuando llegue
+        tbody.innerHTML = `<tr><td colspan="9" class="p-8 text-center text-slate-400 font-bold italic">⏳ Cargando asistencia de ${mesAnio}...</td></tr>`;
+        return;
+    }
     const empleados = dbDirectorioRRHH.filter(e => e.estado !== 'BAJA');
     
     if (empleados.length === 0) {
@@ -16299,6 +16506,7 @@ function reabrirMesZKTeco() {
     if(!mesAnio) return alert("Seleccione un mes en el filtro primero.");
     const [anio, mes] = mesAnio.split('-');
     const formatoFiltro = `${mes}/${anio}`;
+    if (!asistenciaMesListo(formatoFiltro)) return alert("⏳ La asistencia de este mes se está cargando. Intente en unos segundos.");
 
     const registrosMes = dbAsistenciaAuditada.filter(a => a.mes === formatoFiltro);
     if(registrosMes.length === 0) return alert("No hay datos guardados para reabrir en este mes.");
@@ -16338,11 +16546,26 @@ function rechazarPlanillaMensual() {
     if(!mesAnio) return alert("Seleccione un mes en el filtro primero.");
     const [anio, mes] = mesAnio.split('-');
     const formatoFiltro = `${mes}/${anio}`;
+    if (!estadoAsistenciaConfirmado) return alert("⏳ El ERP se está sincronizando con la nube. Intente en unos segundos.");
+    if (!asistenciaMesListo(formatoFiltro)) return alert("⏳ La asistencia de este mes se está cargando. Intente en unos segundos.");
 
     const registrosMes = dbAsistenciaAuditada.filter(a => a.mes === formatoFiltro);
     if(registrosMes.length === 0) return alert("La planilla de este mes aún no ha sido procesada ni guardada.");
 
     if(!confirm(`⚠️ ATENCIÓN GERENCIA:\n\n¿Estás seguro de RECHAZAR la planilla del mes de ${formatoFiltro}?\n\nEsta acción borrará el cálculo cerrado de la base de datos para que el encargado de RRHH vuelva a subir el archivo del ZKTeco, corrija las faltas/sanciones y lo procese nuevamente.`)) return;
+
+    // Versión 16: en modo por mes se borra solo el documento de ese mes
+    if (asistenciaModo === 'nuevo') {
+        db.collection("rrhh_asistencia").doc(claveDocAsistencia(formatoFiltro)).delete().then(() => {
+            dbAsistenciaAuditada = dbAsistenciaAuditada.filter(a => a.mes !== formatoFiltro);
+            renderPlanillaGeneral();
+            showToast("✅ Planilla rechazada y eliminada con éxito. Se debe volver a procesar la asistencia.");
+        }).catch(err => {
+            console.error(err);
+            alert("❌ Ocurrió un error al intentar rechazar la planilla en la nube. Revisa tu conexión a internet.");
+        });
+        return;
+    }
 
     // Eliminamos de la base de datos las auditorías cerradas de ese mes
     dbAsistenciaAuditada = dbAsistenciaAuditada.filter(a => a.mes !== formatoFiltro);
