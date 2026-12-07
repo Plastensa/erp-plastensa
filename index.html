@@ -5851,7 +5851,7 @@ function renderMpTipos() {
     const sel = document.getElementById('mp-marca'); 
     if(!sel) return;
     
-    const opciones = dbMpTipos.map(t => `<option value="${t.marca}" data-peso="${t.peso}">${t.marca}</option>`).join('');
+    const opciones = dbMpTipos.map(t => `<option value="${esc(t.marca)}" data-peso="${t.peso}">${esc(t.marca)}</option>`).join('');
     
     // Actualizamos el menú de Materia Prima
     sel.innerHTML = opciones + `<option value="NUEVO">➕ Añadir nueva Marca/Tipo...</option>`;
@@ -5977,7 +5977,7 @@ function renderMateriaPrima() {
             totalAcumulado += pesoTipo;
             htmlDesglose += `
             <div class="bg-indigo-950/50 border border-indigo-800/60 p-3 rounded-xl flex flex-col justify-between">
-                <span class="text-indigo-300 font-bold tracking-tight block uppercase text-[10px] truncate" title="${marca}">${marca}</span>
+                <span class="text-indigo-300 font-bold tracking-tight block uppercase text-[10px] truncate" title="${esc(marca)}">${esc(marca)}</span>
                 <span class="text-base font-black mt-1 text-white">${pesoTipo.toLocaleString('en-US', {minimumFractionDigits:1, maximumFractionDigits:1})} <span class="text-[10px] font-normal text-indigo-300">KG</span></span>
             </div>`;
         }
@@ -6014,14 +6014,14 @@ function cargarHistorialMateriaPrima() {
         tbody.innerHTML = hist.map(h => `
             <tr class="hover:bg-slate-50 border-b border-slate-100">
                 <td class="p-4 font-bold text-slate-500">${h.fecha}</td>
-                <td class="p-4 font-black text-indigo-600">${h.lote}</td>
-                <td class="p-4 font-bold text-slate-700">${h.marca}</td>
+                <td class="p-4 font-black text-indigo-600">${esc(h.lote)}</td>
+                <td class="p-4 font-bold text-slate-700">${esc(h.marca)}</td>
                 <td class="p-4 text-right font-black text-slate-800">+ ${h.peso.toFixed(2)} KG</td>
-                <td class="p-4 text-[10px] uppercase font-bold text-slate-400">${h.operador}</td>
+                <td class="p-4 text-[10px] uppercase font-bold text-slate-400">${esc(h.operador)}</td>
                 <td class="p-4 text-center">
                     ${currentUser && currentUser.role === 'ADMIN' ? `
-                    <button onclick="editarMarcaMateriaPrima(${h.id}, '${h.marca}', ${h.peso}, '${h.lote}')" class="text-blue-500 hover:text-blue-700 bg-blue-50 p-2 rounded-lg border border-blue-100 shadow-sm mr-1" title="Corregir Marca"><i data-lucide="edit-3" class="w-4 h-4"></i></button>
-                    <button onclick="deleteMateriaPrima(${h.id}, '${h.marca}', ${h.peso})" class="text-red-400 hover:text-red-600 bg-red-50 p-2 rounded-lg border border-red-100 shadow-sm" title="Eliminar"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                    <button onclick="editarMarcaMateriaPrima(${h.id}, '${escJs(h.marca)}', ${h.peso}, '${escJs(h.lote)}')" class="text-blue-500 hover:text-blue-700 bg-blue-50 p-2 rounded-lg border border-blue-100 shadow-sm mr-1" title="Corregir Marca"><i data-lucide="edit-3" class="w-4 h-4"></i></button>
+                    <button onclick="deleteMateriaPrima(${h.id}, '${escJs(h.marca)}', ${h.peso})" class="text-red-400 hover:text-red-600 bg-red-50 p-2 rounded-lg border border-red-100 shadow-sm" title="Eliminar"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
                     ` : ''}
                 </td>
             </tr>
@@ -6327,7 +6327,7 @@ function renderSalidasEPS() {
             const vu = Number(it.volUnit) || (it.qty > 0 ? Number(it.volTotal) / it.qty : 0); const vt = Number(it.volTotal) || 0;
             const pU = Number(it.unitPrice) || 0; const pT = Number(it.subtotal) || 0; const pM3 = vu > 0 ? (pU / vu) : 0;
             tM3 += vt; tBs += pT;
-            h += `<tr class="hover:bg-slate-50 transition-colors border-b border-slate-100"><td class="p-5 font-bold text-slate-500">${o.date}</td><td class="p-5 font-black text-slate-800">${o.id}</td><td class="p-5 font-bold">${o.client}</td><td class="p-5 font-black text-blue-600">${it.name}</td><td class="p-5 text-right font-medium">${vu.toFixed(3)}</td><td class="p-5 text-center font-black">${it.qty}</td><td class="p-5 text-right font-black text-slate-700">${vt.toFixed(2)} M3</td><td class="p-5 text-right font-black text-indigo-500">Bs ${pU.toFixed(2)}</td><td class="p-5 text-right font-black text-indigo-600">Bs ${pM3.toFixed(2)}</td><td class="p-5 text-right font-black text-green-600">Bs ${pT.toFixed(2)}</td><td class="p-5 uppercase text-[9px] font-black text-slate-500">${o.vendedorInterno}</td><td class="p-5 font-bold text-slate-400">${o.id}-${idx+1}</td></tr>`;
+            h += `<tr class="hover:bg-slate-50 transition-colors border-b border-slate-100"><td class="p-5 font-bold text-slate-500">${o.date}</td><td class="p-5 font-black text-slate-800">${o.id}</td><td class="p-5 font-bold">${esc(o.client)}</td><td class="p-5 font-black text-blue-600">${esc(it.name)}</td><td class="p-5 text-right font-medium">${vu.toFixed(3)}</td><td class="p-5 text-center font-black">${it.qty}</td><td class="p-5 text-right font-black text-slate-700">${vt.toFixed(2)} M3</td><td class="p-5 text-right font-black text-indigo-500">Bs ${pU.toFixed(2)}</td><td class="p-5 text-right font-black text-indigo-600">Bs ${pM3.toFixed(2)}</td><td class="p-5 text-right font-black text-green-600">Bs ${pT.toFixed(2)}</td><td class="p-5 uppercase text-[9px] font-black text-slate-500">${esc(o.vendedorInterno)}</td><td class="p-5 font-bold text-slate-400">${o.id}-${idx+1}</td></tr>`;
         });
     });
     const tvd = document.getElementById('salidas-total-vol'); const apd = document.getElementById('salidas-avg-price');
@@ -7508,9 +7508,9 @@ function filaCargarMesAnterior(meses, accionJs, columnas) {
                 }
 
                 // Generamos la etiqueta visual si el ítem tiene un corte especial
-                const obsTag = item.obs ? `<br><span class="text-[9px] text-orange-600 font-bold uppercase tracking-widest bg-orange-50 px-1.5 py-0.5 rounded border border-orange-100 inline-block mt-1">Corte: ${item.obs}</span>` : '';
+                const obsTag = item.obs ? `<br><span class="text-[9px] text-orange-600 font-bold uppercase tracking-widest bg-orange-50 px-1.5 py-0.5 rounded border border-orange-100 inline-block mt-1">Corte: ${esc(item.obs)}</span>` : '';
 
-               html += `<tr class="hover:bg-slate-50 transition-colors border-b border-slate-100"><td class="p-4 font-bold text-slate-500">${o.date}</td><td class="p-4 font-black text-slate-800">${o.id}</td><td class="p-4 font-black text-slate-700">${o.client}</td><td class="p-4 font-black text-red-600">${item.name}${obsTag}</td><td class="p-4 text-right font-medium">${volUnitCalc.toFixed(3)}</td><td class="p-4 text-center font-bold">${item.qty}</td><td class="p-4 text-center font-black text-red-600 text-base bg-red-50/50">${s.qty}</td><td class="p-4 text-right font-bold">${(Number(item.volTotal)||0).toFixed(2)} M³</td><td class="p-4 text-right font-black text-red-600 text-base bg-red-50/50">${validVolTotal.toFixed(2)} M³</td><td class="p-4 text-[9px] uppercase font-black text-slate-500">${o.vendedorInterno}</td><td class="p-4 text-center">${accionHtml}</td></tr>`;
+               html += `<tr class="hover:bg-slate-50 transition-colors border-b border-slate-100"><td class="p-4 font-bold text-slate-500">${o.date}</td><td class="p-4 font-black text-slate-800">${o.id}</td><td class="p-4 font-black text-slate-700">${esc(o.client)}</td><td class="p-4 font-black text-red-600">${esc(item.name)}${obsTag}</td><td class="p-4 text-right font-medium">${volUnitCalc.toFixed(3)}</td><td class="p-4 text-center font-bold">${item.qty}</td><td class="p-4 text-center font-black text-red-600 text-base bg-red-50/50">${s.qty}</td><td class="p-4 text-right font-bold">${(Number(item.volTotal)||0).toFixed(2)} M³</td><td class="p-4 text-right font-black text-red-600 text-base bg-red-50/50">${validVolTotal.toFixed(2)} M³</td><td class="p-4 text-[9px] uppercase font-black text-slate-500">${esc(o.vendedorInterno)}</td><td class="p-4 text-center">${accionHtml}</td></tr>`;
             });
             totalDisplay.innerText = `${totalVolDia.toFixed(2)} M3`;
             tbody.innerHTML = html || `<tr><td colspan="11" class="p-10 text-center font-bold text-slate-300 italic">La planta no tiene cortes programados para este día.</td></tr>`;
@@ -7552,7 +7552,7 @@ function filaCargarMesAnterior(meses, accionJs, columnas) {
             totalRestan += (remQty > 0 ? remQty : 0);
             
             const badge = remQty <= 0 ? `<span class="text-green-500"><i data-lucide="check-circle" class="w-5 h-5"></i></span>` : `<button onclick="openScheduleModal('${o.id}', ${idx})" class="bg-orange-100 hover:bg-orange-200 text-orange-700 px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest transition-colors border border-orange-200 shadow-sm">Programar</button>`;
-            const obsTag = item.obs ? `<div class="w-full mt-1 p-1.5 bg-red-50 border-l-2 border-red-500 text-red-700 text-[9px] font-black uppercase tracking-widest rounded-r-lg">⚠️ CORTE: ${item.obs}</div>` : '';
+            const obsTag = item.obs ? `<div class="w-full mt-1 p-1.5 bg-red-50 border-l-2 border-red-500 text-red-700 text-[9px] font-black uppercase tracking-widest rounded-r-lg">⚠️ CORTE: ${esc(item.obs)}</div>` : '';
             
             const btnEditItem = '';
 
@@ -7560,7 +7560,7 @@ function filaCargarMesAnterior(meses, accionJs, columnas) {
             <div class="flex flex-col bg-slate-50 p-3 rounded-xl border border-slate-100 mb-2 w-full max-w-sm whitespace-normal shadow-sm">
                 <div class="flex justify-between items-center w-full gap-2">
                     <div class="flex-1">
-                        <span class="text-xs font-black text-slate-800 block">${item.name}</span>
+                        <span class="text-xs font-black text-slate-800 block">${esc(item.name)}</span>
                         <span class="text-[9px] font-bold text-slate-400">Pz Pedidas: ${item.qty} | Restan: <b class="${remQty>0?'text-orange-500':'text-green-500'}">${remQty} Pz</b></span>
                     </div>
                     <div class="flex items-center gap-2">
@@ -7599,8 +7599,8 @@ function filaCargarMesAnterior(meses, accionJs, columnas) {
                 <span class="text-[10px] font-bold text-slate-400 mt-1 block">${o.date}</span>
             </td>
             <td class="p-4 align-top">
-                <span class="font-black text-slate-800 text-sm block truncate max-w-[200px]">${o.client}</span>
-                <span class="text-[9px] font-bold text-slate-400 uppercase mt-1 block">Vend: ${o.vendedorInterno || 'Planta'}</span>
+                <span class="font-black text-slate-800 text-sm block truncate max-w-[200px]">${esc(o.client)}</span>
+                <span class="text-[9px] font-bold text-slate-400 uppercase mt-1 block">Vend: ${esc(o.vendedorInterno || 'Planta')}</span>
             </td>
             <td class="p-4 align-top text-center">
                 ${paymentBadge}
@@ -7682,10 +7682,10 @@ function filaCargarMesAnterior(meses, accionJs, columnas) {
                     <span class="font-bold text-slate-600 text-xs block">${t.fecha.split(',')[0]}</span>
                     <span class="text-[10px] font-black text-blue-600 uppercase tracking-widest">ORD: ${t.orderId}</span>
                 </td>
-                <td ${rowSpanStr} class="p-4 font-black text-slate-700 text-xs border-r border-slate-100 align-top whitespace-normal min-w-[150px]">${t.cliente}</td>
+                <td ${rowSpanStr} class="p-4 font-black text-slate-700 text-xs border-r border-slate-100 align-top whitespace-normal min-w-[150px]">${esc(t.cliente)}</td>
                 <td ${rowSpanStr} class="p-4 border-r border-slate-100 align-top">
-                    <span class="font-bold text-slate-600 text-[10px] block">${t.conductor}</span>
-                    <span class="text-[9px] font-bold text-slate-400 uppercase tracking-widest">Placa: ${t.placa || 'S/N'}</span>
+                    <span class="font-bold text-slate-600 text-[10px] block">${esc(t.conductor)}</span>
+                    <span class="text-[9px] font-bold text-slate-400 uppercase tracking-widest">Placa: ${esc(t.placa || 'S/N')}</span>
                 </td>`;
             }
             
@@ -7694,7 +7694,7 @@ function filaCargarMesAnterior(meses, accionJs, columnas) {
             const itemClass = isMatch ? 'bg-yellow-100 text-yellow-800' : 'bg-green-50/30 text-slate-700';
 
             html += `
-                <td class="p-4 ${itemClass} font-black text-xs">${it.name}</td>
+                <td class="p-4 ${itemClass} font-black text-xs">${esc(it.name)}</td>
                 <td class="p-4 bg-green-50/30 text-center font-bold text-slate-400 text-xs">${it.qtyComprada || '-'}</td>
                 <td class="p-4 bg-green-100/50 text-center font-black text-green-700 text-sm">${it.qtyDespachada}</td>
                 <td class="p-4 bg-green-50/30 text-right font-bold text-slate-500 text-xs">${(it.volDespachadoM3 || 0).toFixed(2)} M³</td>`;
@@ -7834,7 +7834,7 @@ function renderTransporte() {
             const colorSaldo = saldo >= 0 ? 'text-green-600' : 'text-red-600 bg-red-50';
             return `
             <tr class="hover:bg-slate-50 transition-colors border-b border-slate-100">
-                <td class="p-4"><span class="font-black block text-slate-800">${o.id}</span><span class="text-[10px] text-slate-400 font-bold truncate max-w-[150px] block">${o.client}</span></td>
+                <td class="p-4"><span class="font-black block text-slate-800">${o.id}</span><span class="text-[10px] text-slate-400 font-bold truncate max-w-[150px] block">${esc(o.client)}</span></td>
                 <td class="p-4 text-right font-bold text-slate-600">Bs ${o.trans.toFixed(2)}</td>
                 <td class="p-4 text-right font-black text-orange-500">Bs ${gastado.toFixed(2)}</td>
                 <td class="p-4 text-right font-black ${colorSaldo}">Bs ${saldo.toFixed(2)}</td>
@@ -7907,7 +7907,7 @@ function renderTransporteDetail() {
         } else if (estadoFlete === 'EN LIQUIDACIÓN') {
             checkboxHtml = `<span class="bg-orange-100 text-orange-700 px-2 py-1 rounded text-[8px] font-black uppercase">EN LIQ.</span>`;
         } else {
-            checkboxHtml = `<input type="checkbox" value="${t.idTicket}" data-chofer="${t.conductor}" class="viaje-chk w-4 h-4 cursor-pointer accent-yellow-500" onchange="toggleViajeLiq(this)">`;
+            checkboxHtml = `<input type="checkbox" value="${t.idTicket}" data-chofer="${esc(t.conductor)}" class="viaje-chk w-4 h-4 cursor-pointer accent-yellow-500" onchange="toggleViajeLiq(this)">`;
         }
 
         return `
@@ -7915,8 +7915,8 @@ function renderTransporteDetail() {
             <td class="p-4 text-center">${checkboxHtml}</td>
             <td class="p-4 font-bold text-slate-600">${t.fecha.split(',')[0]}</td>
             <td class="p-4 font-black text-slate-800">${t.orderId}</td>
-            <td class="p-4 font-bold text-slate-700">${t.cliente}</td>
-            <td class="p-4 font-medium text-slate-600">${t.items.map(i => i.name).join(', ')}</td>
+            <td class="p-4 font-bold text-slate-700">${esc(t.cliente)}</td>
+            <td class="p-4 font-medium text-slate-600">${esc(t.items.map(i => i.name).join(', '))}</td>
             <td class="p-4 text-right font-black text-blue-600">${t.volM3.toFixed(2)} M³</td>
             <td class="p-4 text-right font-black text-slate-400">Bs ${precioPorM3.toFixed(2)}</td>
             <td class="p-4 text-right font-black text-yellow-600 bg-yellow-50 text-base">Bs ${totalPagar.toFixed(2)}</td>
@@ -8036,7 +8036,7 @@ function renderSilos() {
         return `
         <div class="bg-slate-800 p-4 rounded-2xl border ${isFull} flex flex-col relative overflow-hidden">
             <div class="flex justify-between items-center mb-2 z-10">
-                <span class="text-white font-black text-sm tracking-tight">${s.name}</span>
+                <span class="text-white font-black text-sm tracking-tight">${esc(s.name)}</span>
                 <span class="text-[9px] bg-slate-900 text-slate-400 px-2 py-1 rounded-lg font-bold">${s.cap} M³</span>
             </div>
             <div class="z-10 mb-3">
@@ -8298,7 +8298,7 @@ function renderExpansion() {
     // 1. Renderizar Jarritas de densidad (si aplica)
     const tJar = document.getElementById('jarritas-body');
     if(tJar && dbExpansion.jarritas) {
-        tJar.innerHTML = dbExpansion.jarritas.map(j => `<tr><td class="pt-2 font-bold text-slate-500">${j.fecha} <span class="text-slate-800">${j.hora}</span></td><td class="pt-2 font-black">${j.silo}</td><td class="pt-2 text-[10px] uppercase font-bold">${j.etapa}</td><td class="pt-2 text-right font-black text-cyan-600">${j.peso.toFixed(1)} <span class="text-[9px] text-slate-400">g/lt</span></td><td class="pt-2 text-[9px] uppercase font-black text-slate-400">${j.operador}</td></tr>`).join('');
+        tJar.innerHTML = dbExpansion.jarritas.map(j => `<tr><td class="pt-2 font-bold text-slate-500">${j.fecha} <span class="text-slate-800">${j.hora}</span></td><td class="pt-2 font-black">${j.silo}</td><td class="pt-2 text-[10px] uppercase font-bold">${j.etapa}</td><td class="pt-2 text-right font-black text-cyan-600">${j.peso.toFixed(1)} <span class="text-[9px] text-slate-400">g/lt</span></td><td class="pt-2 text-[9px] uppercase font-black text-slate-400">${esc(j.operador)}</td></tr>`).join('');
     }
 
     // 2. Renderizar Consumos a Demanda
@@ -8355,10 +8355,10 @@ function pintarTablaConsumos(list, tCon) {
     tCon.innerHTML = list.map(c => `
         <tr class="hover:bg-red-50/30 border-b border-slate-100 transition-colors">
             <td class="p-4 font-bold text-slate-500">${c.fecha}</td>
-            <td class="p-4 font-black text-slate-800">${c.lote}</td>
-            <td class="p-4 font-bold text-slate-600">${c.marca}</td>
+            <td class="p-4 font-black text-slate-800">${esc(c.lote)}</td>
+            <td class="p-4 font-bold text-slate-600">${esc(c.marca)}</td>
             <td class="p-4 text-right font-black text-red-500">- ${c.peso.toFixed(1)} KG</td>
-            <td class="p-4 text-[10px] uppercase font-black text-slate-400">${c.operador}</td>
+            <td class="p-4 text-[10px] uppercase font-black text-slate-400">${esc(c.operador)}</td>
             <td class="p-4 text-center">
                 <span class="text-[8px] font-black text-slate-400 uppercase tracking-widest bg-slate-100 px-2 py-1 rounded border border-slate-200" title="Para anular, vaya a 'Historial de Movimientos de Silos' y elimine la 1ra Expansión correspondiente."><i data-lucide="lock" class="w-3 h-3 inline mr-1 -mt-0.5"></i>Bloqueado</span>
             </td>
@@ -8488,7 +8488,7 @@ const dbTiposBloque = [
 function cargarTiposBloque() {
     const sel = document.getElementById('blq-tipo');
     if(!sel) return;
-    sel.innerHTML = dbTiposBloque.map(b => `<option value="${b.tipo}">Medida: ${b.tipo} (Vol: ${b.volReal} m³)</option>`).join('');
+    sel.innerHTML = dbTiposBloque.map(b => `<option value="${esc(b.tipo)}">Medida: ${esc(b.tipo)} (Vol: ${b.volReal} m³)</option>`).join('');
 }
 setTimeout(cargarTiposBloque, 500);
 
@@ -8599,7 +8599,7 @@ function renderListaSesion() {
     document.getElementById('contador-lote').innerText = produccionActiva.listaSesion.length;
     document.getElementById('lista-lote-actual').innerHTML = produccionActiva.listaSesion.map(b => `
         <li class="flex justify-between items-center p-3 bg-white rounded-xl border border-slate-200 shadow-sm">
-            <div><span class="block font-black text-slate-800">${b.codigo}</span><span class="text-[9px] font-bold ${b.colorEstado}">${b.estado}</span></div>
+            <div><span class="block font-black text-slate-800">${esc(b.codigo)}</span><span class="text-[9px] font-bold ${b.colorEstado}">${b.estado}</span></div>
             <div class="text-right"><span class="block font-black text-blue-600 text-lg">${b.peso} KG</span><span class="text-[10px] text-slate-400 font-bold uppercase">Dens. ${b.densReal}</span></div>
         </li>
     `).join('');
@@ -8676,11 +8676,11 @@ function renderInventarioBloques() {
         <tr class="hover:bg-slate-50 border-b border-slate-100 transition-colors">
             <td class="p-4 text-center"><input type="checkbox" class="bloque-checkbox w-4 h-4 cursor-pointer" value="${b.id}" onchange="toggleCorteBtn()"></td>
 	    <td class="p-4 font-bold text-slate-500">${b.fecha}</td>
-            <td class="p-4 font-black text-slate-800 text-sm">${b.codigo}</td>
-            <td class="p-4 font-bold text-slate-600">${b.densFinal} • ${b.tipo}</td>
+            <td class="p-4 font-black text-slate-800 text-sm">${esc(b.codigo)}</td>
+            <td class="p-4 font-bold text-slate-600">${b.densFinal} • ${esc(b.tipo)}</td>
             <td class="p-4 text-right font-black text-blue-600">${b.peso.toFixed(1)} KG</td>
             <td class="p-4 text-center font-bold text-slate-500">${b.densReal}</td>
-            <td class="p-4 text-[10px] font-black uppercase text-slate-400">${b.operador || 'Desconocido'}</td>
+            <td class="p-4 text-[10px] font-black uppercase text-slate-400">${esc(b.operador || 'Desconocido')}</td>
             <td class="p-4 font-bold text-xs ${b.colorEstado}">${b.estado}</td>
             <td class="p-4 text-center">
                 ${currentUser && currentUser.role === 'ADMIN' ? `<button onclick="eliminarBloque(${b.id})" title="Eliminar Bloque" class="text-red-400 hover:text-red-600 bg-white p-2 rounded-lg shadow-sm border border-red-100 transition-all"><i data-lucide="trash-2" class="w-4 h-4"></i></button>` : `<span class="text-[9px] font-black text-slate-300 uppercase">Sin Acceso</span>`}
@@ -8897,7 +8897,7 @@ function renderSalaCorte() {
 
     // Llenar el buscador inteligente de Retazos con todo el catálogo disponible
     if(datalistGlobal) {
-        datalistGlobal.innerHTML = products.map(p => `<option value="${p.name}">${p.name}</option>`).join('');
+        datalistGlobal.innerHTML = products.map(p => `<option value="${esc(p.name)}">${esc(p.name)}</option>`).join('');
     }
 
     // 1. Mostrar Bloques Enviados a Corte
@@ -8917,8 +8917,8 @@ function renderSalaCorte() {
             <tr class="hover:bg-slate-50 border-b border-slate-100 cursor-pointer transition-colors">
                 <td class="p-3 pl-4 text-center"><input type="checkbox" id="corte-chk-${b.id}" class="w-4 h-4 cursor-pointer" onchange="calcVolCorteDin()"></td>
 		<td class="p-3 font-bold text-slate-500 text-xs">${b.fecha}</td>
-                <td class="p-3 font-black text-slate-800 text-xs">${b.codigo}</td>
-                <td class="p-3 font-bold text-slate-600 text-xs">${b.tipo} | <span class="text-indigo-600">${b.densFinal}</span></td>
+                <td class="p-3 font-black text-slate-800 text-xs">${esc(b.codigo)}</td>
+                <td class="p-3 font-bold text-slate-600 text-xs">${esc(b.tipo)} | <span class="text-indigo-600">${b.densFinal}</span></td>
                 <td class="p-3 text-right font-black text-blue-600 text-xs">${Number(b.volNeto).toFixed(2)} M³</td>
                 <td class="p-3 text-center flex justify-center gap-1">
     <span class="bg-blue-100 text-blue-700 px-2 py-1 rounded text-[9px] font-black uppercase shadow-sm mt-0.5">EN ESPERA</span>
@@ -8989,7 +8989,7 @@ function renderSalaCorte() {
     } else {
         listOrdenes.innerHTML = btnMultiHtml + Object.values(agrupados).map(grupo => {
             const borderClass = grupo.obs ? 'border-orange-400 bg-orange-50 shadow-md hover:border-orange-500' : 'border-slate-200 bg-white hover:border-blue-400 shadow-sm';
-            const tagEspecial = grupo.obs ? `<div class="mt-2 p-2 bg-orange-100 border border-orange-300 text-orange-800 text-[10px] font-black uppercase rounded-lg shadow-sm"><i data-lucide="scissors" class="w-3 h-3 inline mr-1"></i>CORTE ESPECIAL: ${grupo.obs}</div>` : '';
+            const tagEspecial = grupo.obs ? `<div class="mt-2 p-2 bg-orange-100 border border-orange-300 text-orange-800 text-[10px] font-black uppercase rounded-lg shadow-sm"><i data-lucide="scissors" class="w-3 h-3 inline mr-1"></i>CORTE ESPECIAL: ${esc(grupo.obs)}</div>` : '';
             const idsString = grupo.schedulesList.join(',');
 
             return `
@@ -9004,7 +9004,7 @@ function renderSalaCorte() {
                     <div class="flex justify-between items-start mb-2">
                         <span class="text-[10px] font-black uppercase bg-slate-900 text-white px-2 py-1 rounded-md shadow-sm">LOTE CONSOLIDADO</span>${(currentUser && currentUser.role === 'ADMIN') ? `<button onclick="event.stopPropagation(); cerrarTarjetasCorteManual('${idsString}')" title="Cerrar tarjeta (no se cortará)" class="bg-red-50 text-red-600 border border-red-200 px-2 py-1 rounded-md text-[9px] font-black uppercase hover:bg-red-100">✖ Cerrar</button>` : ''}
                     </div>
-                    <p class="font-black text-slate-800 text-base mb-1 group-hover:text-blue-600 transition-colors">${grupo.name}</p>
+                    <p class="font-black text-slate-800 text-base mb-1 group-hover:text-blue-600 transition-colors">${esc(grupo.name)}</p>
                     
                     ${tagEspecial}
                     
@@ -9188,7 +9188,7 @@ function abrirPanelAsistente(titulo = "CORTE PARA STOCK GENERAL") {
     const panel = document.getElementById('panel-ejecucion-corte');
     panel.classList.remove('hidden');
     
-    const opcionesProductos = products.map(p => `<option value="${p.name}">${p.name}</option>`).join('');
+    const opcionesProductos = products.map(p => `<option value="${esc(p.name)}">${esc(p.name)}</option>`).join('');
     
     // --- LÓGICA PARA EL SUBTÍTULO ---
     let subTitulo = "Añade ítems a la bodega";
@@ -9201,7 +9201,7 @@ function abrirPanelAsistente(titulo = "CORTE PARA STOCK GENERAL") {
     }
     // ---------------------------------
 
-    const obsAlert = (!corteOperacionActiva.isStock && corteOperacionActiva.obs) ? `<div class="p-4 bg-red-100 border-2 border-red-500 rounded-2xl text-red-700 text-sm font-black uppercase mb-4 shadow-sm">⚠️ CORTE ESPECIAL:<br><span class="text-xl block mt-2 text-center bg-white rounded-xl p-2">${corteOperacionActiva.obs}</span></div>` : '';
+    const obsAlert = (!corteOperacionActiva.isStock && corteOperacionActiva.obs) ? `<div class="p-4 bg-red-100 border-2 border-red-500 rounded-2xl text-red-700 text-sm font-black uppercase mb-4 shadow-sm">⚠️ CORTE ESPECIAL:<br><span class="text-xl block mt-2 text-center bg-white rounded-xl p-2">${esc(corteOperacionActiva.obs)}</span></div>` : '';
 
     // NUEVO: Variables de estado para Modo Reproceso
     corteOperacionActiva.modoInput = 'BLOQUES';
@@ -9212,7 +9212,7 @@ function abrirPanelAsistente(titulo = "CORTE PARA STOCK GENERAL") {
     panel.innerHTML = `
         <div class="flex justify-between items-start mb-4 border-b border-slate-200 pb-4">
             <div>
-                <h4 class="font-black text-slate-800 text-xl uppercase">${titulo}</h4>
+                <h4 class="font-black text-slate-800 text-xl uppercase">${esc(titulo)}</h4>
                 <p class="text-[10px] font-bold text-slate-500 mt-1">${subTitulo}</p>
             </div>
             <button onclick="cerrarAsistenteCorte()" class="text-slate-400 hover:text-slate-600 font-bold bg-slate-100 px-3 py-1.5 rounded-lg text-xs">✕ CERRAR</button>
@@ -9375,12 +9375,12 @@ function renderCorteCart() {
                 ? `<span class="bg-blue-100 text-blue-700 px-2 py-0.5 rounded text-[9px] font-black ml-2 uppercase">Pedido</span>` 
                 : `<span class="bg-green-100 text-green-700 px-2 py-0.5 rounded text-[9px] font-black ml-2 uppercase">Stock</span>`;
             
-            const obsText = it.obs ? `<br><span class="text-[9px] text-orange-500 font-bold uppercase mt-1 inline-block">Corte: ${it.obs}</span>` : '';
+            const obsText = it.obs ? `<br><span class="text-[9px] text-orange-500 font-bold uppercase mt-1 inline-block">Corte: ${esc(it.obs)}</span>` : '';
             
             return `
             <tr class="hover:bg-slate-50 transition-colors border-b border-slate-50">
                 <td class="p-3 align-middle">
-                    <span class="font-black text-slate-800">${it.name}</span> ${reqBadge} ${obsText}
+                    <span class="font-black text-slate-800">${esc(it.name)}</span> ${reqBadge} ${obsText}
                 </td>
                 <td class="p-2 w-24">
                     <input type="number" min="0" value="${it.qtyBuenas}" oninput="updateCartQty(${idx}, 'buenas', this.value)" class="w-full bg-white border border-green-300 p-2 rounded-lg font-black text-green-700 text-center text-sm outline-none focus:ring-2 focus:ring-green-500">
@@ -9985,7 +9985,7 @@ function pintarTablaCortes(filtrados, tbody) {
             <td class="p-4 text-right font-bold text-red-500">${r.volReciclaje.toFixed(3)} M³</td>
             <td class="p-4 text-right font-bold text-orange-500">${r.volRetazo.toFixed(3)} M³</td>
             <td class="p-4 text-right font-bold text-slate-400">${r.mermaPerfilado.toFixed(3)} M³</td>
-            <td class="p-4 text-[9px] uppercase font-black text-slate-400">${r.operador}</td>
+            <td class="p-4 text-[9px] uppercase font-black text-slate-400">${esc(r.operador)}</td>
             <td class="p-4 text-center">
                 ${currentUser && currentUser.role === 'ADMIN' ? `<button onclick="anularTandaCorte(${r.id})" class="text-red-400 hover:text-red-600 p-2 bg-white rounded-lg shadow-sm border border-red-100 transition-all" title="Anular este corte (Ctrl+Z)"><i data-lucide="trash-2" class="w-4 h-4"></i></button>` : `<span class="text-[9px] font-black text-slate-300">N/A</span>`}
             </td>
@@ -10282,7 +10282,7 @@ function renderStockFisico() {
 
         return `
         <tr class="border-b border-slate-100 transition-colors ${colorFila}">
-            <td class="p-4 font-black text-slate-800">${iconoAlerta}${p.name}</td>
+            <td class="p-4 font-black text-slate-800">${iconoAlerta}${esc(p.name)}</td>
             <td class="p-4 font-bold text-slate-500">${p.density || '-'}</td>
             <td class="p-4 text-center font-bold text-slate-400">${valIni}</td>
             <td class="p-4 text-center font-black text-green-600">${valCorte}</td>
@@ -10326,7 +10326,7 @@ function buscarPedidoDespacho() {
         dd.innerHTML = filtrados.map(o => `
             <button type="button" onclick="seleccionarPedidoDespacho('${o.id}')" class="w-full text-left p-4 hover:bg-slate-700 border-b border-slate-700 flex justify-between items-center transition-colors">
                 <div>
-                    <span class="font-black text-white block text-sm">${o.client}</span>
+                    <span class="font-black text-white block text-sm">${esc(o.client)}</span>
                     <span class="text-[10px] text-green-400 font-black uppercase tracking-widest">${o.id} | Saldo: Bs ${(o.saldo || 0).toFixed(2)}</span>
                 </div>
             </button>
@@ -10416,7 +10416,7 @@ function renderFormularioDespacho() {
 
         return `
         <tr class="border-b border-slate-100">
-            <td class="p-3 font-black text-slate-800">${it.name}</td>
+            <td class="p-3 font-black text-slate-800">${esc(it.name)}</td>
             <td class="p-3 text-center font-bold text-slate-500">${it.qty}</td>
             <td class="p-3 text-center font-bold text-blue-600">${entregado}</td>
             <td class="p-3 text-center font-black text-red-500">${saldoPzas}</td>
@@ -10582,7 +10582,7 @@ function imprimirTicketTermicoInterno(t, prevWindow = null) {
         
         itemsRows += `
         <tr>
-            <td style="padding: 6px 0; border-bottom: 1px dashed #000; font-weight: bold;">${it.name}${obsTkt}</td>
+            <td style="padding: 6px 0; border-bottom: 1px dashed #000; font-weight: bold;">${esc(it.name)}${obsTkt}</td>
             <td style="text-align: right; font-weight: bold; padding: 6px 0; border-bottom: 1px dashed #000;">
                 ${it.qtyDespachada} pza<br>
                 <span style="font-size: 10px; font-weight: normal;">Vol Parcial: ${(it.volDespachadoM3 || 0).toFixed(2)}m3</span>
@@ -10626,14 +10626,14 @@ function imprimirTicketTermicoInterno(t, prevWindow = null) {
             <table style="margin-bottom: 10px;">
                 <tr><td style="font-weight: bold; width: 35%;">Ticket ID:</td><td>${t.idTicket}</td></tr>
                 <tr><td style="font-weight: bold;">Ord. Venta:</td><td>${t.orderId}</td></tr>
-                <tr><td style="font-weight: bold;">Cliente:</td><td>${t.cliente}</td></tr>
+                <tr><td style="font-weight: bold;">Cliente:</td><td>${esc(t.cliente)}</td></tr>
                 <tr><td style="font-weight: bold;">Fecha:</td><td>${t.fecha.split(',')[0]}</td></tr>
                 <tr><td style="font-weight: bold;">Hora:</td><td>${t.fecha.split(',')[1] || ''}</td></tr>
                 <tr><td style="font-weight: bold;">Comercial:</td><td>${nombreVendedor} - ${telefonoVendedor}</td></tr>
-                <tr><td style="font-weight: bold;">Despachador:</td><td>${t.operador}</td></tr>
+                <tr><td style="font-weight: bold;">Despachador:</td><td>${esc(t.operador)}</td></tr>
                 <tr><td style="font-weight: bold;">Estado Pago:</td><td>${t.estadoFinanciero || 'NO PAGADO'}</td></tr>
-                <tr><td style="font-weight: bold;">Conductor:</td><td>${t.conductor}</td></tr>
-                <tr><td style="font-weight: bold;">Placa:</td><td>${t.placa || '-'}</td></tr>
+                <tr><td style="font-weight: bold;">Conductor:</td><td>${esc(t.conductor)}</td></tr>
+                <tr><td style="font-weight: bold;">Placa:</td><td>${esc(t.placa || '-')}</td></tr>
             </table>
             
             <div style="border-top: 1px dashed #000; border-bottom: 1px dashed #000; padding: 5px 0; margin-bottom: 10px; text-align: left;">
@@ -10911,11 +10911,11 @@ function cargarHistorialSilosNube() {
             <tr class="hover:bg-slate-50 transition-colors border-b border-slate-50">
                 <td class="p-4 text-[10px] font-black text-slate-500 leading-tight">${h.fecha} <br> ${h.hora}</td>
                 <td class="p-4 font-bold text-slate-700 text-xs">${h.op}</td>
-                <td class="p-4 text-xs uppercase tracking-wider"><span class="text-indigo-600 font-black">${h.origen}</span> <i data-lucide="arrow-right" class="w-3 h-3 inline text-slate-300 mx-1"></i> <span class="text-emerald-600 font-black">${h.destino}</span></td>
+                <td class="p-4 text-xs uppercase tracking-wider"><span class="text-indigo-600 font-black">${esc(h.origen)}</span> <i data-lucide="arrow-right" class="w-3 h-3 inline text-slate-300 mx-1"></i> <span class="text-emerald-600 font-black">${esc(h.destino)}</span></td>
                 <td class="p-4 text-right font-black text-slate-800">${(Number(h.volTotal)||0).toFixed(2)} M³</td>
                 <td class="p-4 text-right font-black text-orange-600">${(Number(h.kg)||0).toFixed(1)} KG</td>
                 <td class="p-4 text-center font-bold text-slate-500">${h.jarrita ? h.jarrita.toFixed(1) : '-'}</td>
-                <td class="p-4 text-[10px] font-black uppercase text-slate-400">${h.operador}</td>
+                <td class="p-4 text-[10px] font-black uppercase text-slate-400">${esc(h.operador)}</td>
                 <td class="p-4 text-center">
                     ${currentUser && currentUser.role === 'ADMIN' ? `<button onclick="eliminarRegistroKardexSilo(${h.id})" class="text-red-400 hover:text-red-600 p-2 bg-white rounded-lg shadow-sm border border-red-100 transition-all" title="Eliminar Registro"><i data-lucide="trash-2" class="w-4 h-4"></i></button>` : `<span class="text-[9px] font-black text-slate-300">N/A</span>`}
                 </td>
@@ -11221,7 +11221,7 @@ function renderExtSellers() {
     if(selCot) {
         const currentVal = selCot.value;
         selCot.innerHTML = '<option value="">-- Sin Vendedor Externo --</option>' + 
-            dbExtSellers.map(e => `<option value="${e.name}">${e.name}</option>`).join('');
+            dbExtSellers.map(e => `<option value="${esc(e.name)}">${esc(e.name)}</option>`).join('');
         selCot.value = currentVal; 
     }
     
@@ -11231,8 +11231,8 @@ function renderExtSellers() {
         listExt.innerHTML = dbExtSellers.map(e => `
             <li class="p-3 bg-orange-50 border border-orange-100 rounded-xl flex justify-between items-center shadow-sm">
                 <div>
-                    <p class="text-xs font-black text-slate-800">${e.name}</p>
-                    <p class="text-[9px] font-bold text-slate-500 mt-1">CI: ${e.ci || 'S/R'} | Cel: ${e.phone || 'S/R'}</p>
+                    <p class="text-xs font-black text-slate-800">${esc(e.name)}</p>
+                    <p class="text-[9px] font-bold text-slate-500 mt-1">CI: ${esc(e.ci || 'S/R')} | Cel: ${esc(e.phone || 'S/R')}</p>
                     <p class="text-[9px] text-slate-400">Banco: ${e.bank || 'S/R'}</p>
                 </div>
                 <button type="button" onclick="deleteExtSeller(${e.id})" class="text-red-400 hover:text-red-600 bg-white p-2 rounded-lg"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
@@ -12611,7 +12611,7 @@ function renderLiquidaciones() {
         return `
         <tr class="hover:bg-slate-50 transition-colors border-b border-slate-100">
             <td class="p-4 font-black text-slate-800">LIQ-${l.id}<br><span class="text-[9px] font-bold text-slate-400 uppercase tracking-widest">${l.fechaReg}</span></td>
-            <td class="p-4 font-bold text-slate-700">${l.chofer}</td>
+            <td class="p-4 font-bold text-slate-700">${esc(l.chofer)}</td>
             <td class="p-4 text-center font-black text-slate-600">${l.viajesIds.length}</td>
             <td class="p-4 text-right font-black text-yellow-600 text-sm">Bs ${l.total.toFixed(2)}</td>
             <td class="p-4 text-center"><span class="px-2 py-1 rounded text-[9px] font-black uppercase border ${colorEstado}"><i data-lucide="${iconoEstado}" class="w-3 h-3 inline mr-1 -mt-0.5"></i> ${l.estado}</span></td>
@@ -12635,7 +12635,7 @@ function verLiquidacion(id) {
     let htmlContent = `
         <div class="text-center mb-6">
             <p class="text-[10px] font-black text-slate-400 uppercase tracking-widest">Liquidación a nombre de:</p>
-            <h4 class="text-2xl font-black text-slate-800">${l.chofer}</h4>
+            <h4 class="text-2xl font-black text-slate-800">${esc(l.chofer)}</h4>
         </div>
         <div class="overflow-x-auto">
             <table class="w-full text-left text-xs mb-6 border border-slate-200 rounded-xl overflow-hidden shadow-sm whitespace-nowrap">
@@ -12653,7 +12653,7 @@ function verLiquidacion(id) {
                     ${l.detalle.map(d => `
                     <tr class="hover:bg-slate-50 transition-colors">
                         <td class="p-3 font-bold text-slate-600">${d.ticket}<br><span class="text-[9px] text-slate-400 font-bold">${d.fecha}</span></td>
-                        <td class="p-3 font-bold text-slate-800 truncate max-w-[150px]" title="${d.material || ''}">${d.material || '-'}</td>
+                        <td class="p-3 font-bold text-slate-800 truncate max-w-[150px]" title="${esc(d.material || '')}">${esc(d.material || '-')}</td>
                         <td class="p-3 text-right font-black text-blue-600">${(d.volM3 || 0).toFixed(2)}</td>
                         <td class="p-3 text-right font-bold text-slate-500">Bs ${(d.precioM3 || 0).toFixed(2)}</td>
                         <td class="p-3 text-right font-black text-yellow-600">Bs ${d.pago.toFixed(2)}</td>
@@ -12736,7 +12736,7 @@ function imprimirLiquidacionPDF(id) {
     </div>
 
     <div style="background: #f8fafc; padding: 15px; border-radius: 8px; border: 1px solid #e2e8f0; margin-bottom: 20px;">
-        <p style="margin: 0; font-size: 14px;"><b>Conductor / Transportista:</b> <span style="font-size: 16px;">${l.chofer}</span></p>
+        <p style="margin: 0; font-size: 14px;"><b>Conductor / Transportista:</b> <span style="font-size: 16px;">${esc(l.chofer)}</span></p>
         <p style="margin: 5px 0 0 0; font-size: 12px; color: #64748b;"><b>Estado del Documento:</b> ${l.estado}</p>
     </div>
 
@@ -12757,8 +12757,8 @@ function imprimirLiquidacionPDF(id) {
             <tr>
                 <td style="font-weight:900;">${d.ticket}</td>
                 <td>${d.fecha}</td>
-                <td><b>${d.orden}</b><br><span style="color:#64748b; font-size: 10px;">${d.cliente}</span></td>
-                <td>${d.material || '-'}</td>
+                <td><b>${d.orden}</b><br><span style="color:#64748b; font-size: 10px;">${esc(d.cliente)}</span></td>
+                <td>${esc(d.material || '-')}</td>
                 <td class="text-right" style="color: #2563eb; font-weight: bold;">${(d.volM3 || 0).toFixed(2)} M³</td>
                 <td class="text-right">Bs ${(d.precioM3 || 0).toFixed(2)}</td>
                 <td class="text-right" style="font-weight:900; color: #16a34a;">Bs ${d.pago.toFixed(2)}</td>
@@ -12779,7 +12779,7 @@ function imprimirLiquidacionPDF(id) {
         <div style="text-align: center; width: 35%;">
             <hr style="border: 0; border-bottom: 1px solid #000; margin-bottom: 8px;">
             <b>Recibí Conforme</b><br>
-            <span style="font-size:10px; color:#666;">Firma Conductor: ${l.chofer}</span>
+            <span style="font-size:10px; color:#666;">Firma Conductor: ${esc(l.chofer)}</span>
         </div>
     </div>
 
@@ -13750,6 +13750,9 @@ async function robotRenombrarPedido() {
 // SEGURIDAD (versión 20): todo texto escrito por usuarios se "limpia" antes de mostrarlo en pantalla,
 // para que el navegador lo muestre como texto y nunca lo ejecute como código.
 // =========================================================
+function escJs(v) { // Para textos dentro de onclick="f('...')": primero se protegen \ y la comilla, luego se limpia
+    return esc(String(v ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\r?\n/g, ' '));
+}
 function esc(v) {
     return String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
@@ -14520,17 +14523,17 @@ function filtrarTablaTrazabilidad() {
         if (b.ubicacion === 'PLANTA') badgeUbicacion = '<span class="bg-blue-100 text-blue-700 px-3 py-1.5 rounded-lg text-[9px] font-black uppercase shadow-sm border border-blue-200 w-full block text-center"><i data-lucide="box" class="w-3 h-3 inline mr-1 -mt-0.5"></i> EN BODEGA PLANTA</span>';
         else if (b.ubicacion === 'CORTADO') badgeUbicacion = '<span class="bg-orange-100 text-orange-700 px-3 py-1.5 rounded-lg text-[9px] font-black uppercase shadow-sm border border-orange-200 w-full block text-center"><i data-lucide="clock" class="w-3 h-3 inline mr-1 -mt-0.5"></i> SALA CORTE (ESPERANDO)</span>';
         else if (b.ubicacion === 'PROCESADO') badgeUbicacion = '<span class="bg-green-100 text-green-700 px-3 py-1.5 rounded-lg text-[9px] font-black uppercase shadow-sm border border-green-200 w-full block text-center"><i data-lucide="check-circle" class="w-3 h-3 inline mr-1 -mt-0.5"></i> YA CORTADO / PROCESADO</span>';
-        else badgeUbicacion = `<span class="bg-slate-100 text-slate-600 px-3 py-1.5 rounded-lg text-[9px] font-black uppercase shadow-sm border border-slate-200 w-full block text-center">${b.ubicacion}</span>`;
+        else badgeUbicacion = `<span class="bg-slate-100 text-slate-600 px-3 py-1.5 rounded-lg text-[9px] font-black uppercase shadow-sm border border-slate-200 w-full block text-center">${esc(b.ubicacion)}</span>`;
 
         const tandaInfo = b.tandaProceso ? `<span class="text-[9px] font-black text-slate-600 uppercase tracking-widest bg-slate-100 px-2 py-1 rounded border border-slate-200">TANDA: ${b.tandaProceso}</span>` : '<span class="text-slate-300">-</span>';
 
         return `
         <tr class="hover:bg-indigo-50/50 border-b border-slate-100 transition-colors">
             <td class="p-4 font-bold text-slate-500 align-middle">${b.fecha}</td>
-            <td class="p-4 font-black text-slate-800 text-xs align-middle">${b.codigo}</td>
-            <td class="p-4 font-bold text-slate-600 align-middle">${b.tipo} | <span class="${b.colorEstado || 'text-indigo-600 font-black'}">${b.densFinal}</span></td>
+            <td class="p-4 font-black text-slate-800 text-xs align-middle">${esc(b.codigo)}</td>
+            <td class="p-4 font-bold text-slate-600 align-middle">${esc(b.tipo)} | <span class="${b.colorEstado || 'text-indigo-600 font-black'}">${b.densFinal}</span></td>
             <td class="p-4 text-center font-black text-blue-600 align-middle">${b.peso.toFixed(1)} KG</td>
-            <td class="p-4 text-center text-[10px] font-black uppercase text-slate-400 align-middle">${b.operador || 'Sistema'}</td>
+            <td class="p-4 text-center text-[10px] font-black uppercase text-slate-400 align-middle">${esc(b.operador || 'Sistema')}</td>
             <td class="p-4 align-middle">${badgeUbicacion}</td>
             <td class="p-4 text-center align-middle">${tandaInfo}</td>
         </tr>`;
@@ -14570,7 +14573,7 @@ function buscarOrdenReporteEntregas() {
             <button type="button" onclick="seleccionarOrdenReporteEntregas('${o.id}')" class="w-full text-left p-4 hover:bg-teal-50 border-b border-slate-100 flex justify-between items-center transition-colors">
                 <div>
                     <span class="font-black text-slate-800 block text-sm">${o.id}</span>
-                    <span class="text-[10px] text-slate-500 font-bold uppercase">${o.client}</span>
+                    <span class="text-[10px] text-slate-500 font-bold uppercase">${esc(o.client)}</span>
                 </div>
                 <div class="text-[9px] uppercase tracking-widest">${estadoTxt}</div>
             </button>`;
@@ -14641,7 +14644,7 @@ function renderDetalleEntregas() {
 
         htmlItems += `
         <tr class="hover:bg-slate-50 transition-colors border-b border-slate-100">
-            <td class="p-4 font-black text-slate-800">${it.name}</td>
+            <td class="p-4 font-black text-slate-800">${esc(it.name)}</td>
             <td class="p-4 text-center font-bold text-slate-500">${pedido}</td>
             <td class="p-4 text-center font-black text-teal-600 bg-teal-50/30">${entregado}</td>
             <td class="p-4 text-center ${colorSaldo} bg-red-50/30">${saldo > 0 ? saldo : '<i data-lucide="check" class="inline w-4 h-4 text-green-500"></i>'}</td>
@@ -14690,7 +14693,7 @@ function imprimirReporteEntregas() {
 
         itemsRows += `
         <tr>
-            <td style="padding:10px; border-bottom:1px solid #cbd5e1; font-size:12px; font-weight:bold;">${it.name}</td>
+            <td style="padding:10px; border-bottom:1px solid #cbd5e1; font-size:12px; font-weight:bold;">${esc(it.name)}</td>
             <td style="padding:10px; border-bottom:1px solid #cbd5e1; font-size:12px; text-align:center;">${it.qty}</td>
             <td style="padding:10px; border-bottom:1px solid #cbd5e1; font-size:12px; text-align:center; color:#059669; font-weight:bold;">${entregado}</td>
             <td style="padding:10px; border-bottom:1px solid #cbd5e1; font-size:12px; text-align:center; color:#dc2626; font-weight:bold;">${saldo}</td>
@@ -14724,7 +14727,7 @@ function imprimirReporteEntregas() {
         </div>
     </div>
     <div style="background: #f8fafc; padding: 15px; border-radius: 8px; border: 1px solid #e2e8f0; margin-bottom: 20px;">
-        <p style="margin: 0; font-size: 14px;"><b>Cliente / Proyecto:</b> <span style="font-size: 16px;">${o.client}</span></p>
+        <p style="margin: 0; font-size: 14px;"><b>Cliente / Proyecto:</b> <span style="font-size: 16px;">${esc(o.client)}</span></p>
     </div>
     <table>
         <thead>
