@@ -2755,6 +2755,11 @@
                                 <span>ROBOT: RECUPERAR LIQUIDACIONES DE TRANSPORTE PERDIDAS</span>
                             </button>
 
+<button onclick="robotPrepararPedidos()" class="col-span-1 md:col-span-2 w-full bg-indigo-600 text-white px-8 py-6 rounded-xl font-black hover:bg-indigo-700 transition-colors flex flex-col items-center justify-center gap-3 shadow-lg">
+    <span>🏷️ ROBOT: PREPARAR PEDIDOS Y ACTIVAR CARGA RÁPIDA</span>
+</button>
+<button onclick="desactivarCargaRapidaPedidos()" class="col-span-1 md:col-span-2" style="background:#e2e8f0;color:#475569;border:none;padding:12px 16px;border-radius:12px;font-weight:900;font-size:11px;text-transform:uppercase;cursor:pointer;">↩️ Desactivar carga rápida (volver a descargar todos los pedidos)</button>
+
                         </div>
                     </div>
                 </div>
@@ -3487,6 +3492,17 @@
         let pedidosSincronizados = false;
         let cotizacionesSincronizadas = false;
         let ultimaFirmaCentrales = null, ultimaFirmaProductos = null, ultimaFirmaRRHH = null;
+        // CARGA RÁPIDA DE PEDIDOS (versión 17)
+        let modoPedidos = null;                 // null = aún no se sabe; 'completo' = todos (como antes); 'parcial' = abiertos + meses recientes
+        let primerMesPedidos = '';              // Mes del primer pedido (lo anota el robot)
+        let desdeMesPedidos = null;             // Desde qué mes están pedidos los pedidos cerrados ('' = todos)
+        let desdeConfirmadoPedidos = null;      // Desde qué mes la nube ya confirmó
+        let pedidosMapaA = new Map(), pedidosMapaB = new Map(), pedidosSueltos = new Map();
+        let syncPedidosA = false, syncPedidosB = false;
+        let desuscribirPedidosA = null, desuscribirPedidosB = null, desuscribirPedidosCompleto = null;
+        let escucharPedidosCompleto = null, tokenVentanaPedidos = 0;
+        let esperasPedidos = [], pedidosSolicitados = new Set();
+        let cierresCajaConfirmados = false;
 
         function actualizarAvisoSincronizacion() {
             const listo = erpDataLoaded && productosCargados && pedidosSincronizados && cotizacionesSincronizadas;
@@ -4066,7 +4082,8 @@ function iniciarRadar(userEmail) {
     });
 
     // CIERRES MENSUALES DE CAJA (solo los ven quienes tienen acceso a la caja)
-    db.collection("caja_cierres").onSnapshot((snapshot) => {
+    db.collection("caja_cierres").onSnapshot({ includeMetadataChanges: true }, (snapshot) => {
+        if (!snapshot.metadata.fromCache) cierresCajaConfirmados = true;
         const temp = []; snapshot.forEach(d => temp.push(d.data()));
         dbCierresCaja = temp.filter(c => c && c.mes).sort((a, b) => a.mes.localeCompare(b.mes));
         if (currentUser && pestanaActiva === 'caja-general') renderCajaGeneral();
@@ -4178,7 +4195,9 @@ function iniciarRadar(userEmail) {
         if(currentUser) renderAll();
     });
 
-    db.collection("pedidos").onSnapshot({ includeMetadataChanges: true }, (snapshot) => {
+    // PEDIDOS, MODO COMPLETO: igual que antes (se usa mientras no se active la carga rápida)
+    escucharPedidosCompleto = () => db.collection("pedidos").onSnapshot({ includeMetadataChanges: true }, (snapshot) => {
+        if (modoPedidos !== 'completo') return;
         if (!snapshot.metadata.fromCache) pedidosSincronizados = true;
         actualizarAvisoSincronizacion();
         if (snapshot.docChanges().length === 0 && orders.length > 0) return; // Solo cambió el estado de sincronización
@@ -4186,6 +4205,15 @@ function iniciarRadar(userEmail) {
         snapshot.forEach(doc => tempO.push(doc.data()));
         orders = tempO.sort(ordenarPedidosRecientesPrimero);
         if(currentUser) renderAll();
+    });
+
+    // INTERRUPTOR DE PEDIDOS: decide si se descargan todos o solo abiertos + meses recientes
+    db.collection("plastensa_erp").doc("config_pedidos").onSnapshot({ includeMetadataChanges: true }, (doc) => {
+        const cfg = doc.exists ? doc.data() : {};
+        if (cfg.modoParcial === true) activarPedidosParcial(cfg); else activarPedidosCompleto();
+    }, (err) => { // Sin permiso o error: todo como antes
+        console.warn('Interruptor de pedidos no disponible:', err);
+        activarPedidosCompleto();
     });
 
     // RADARES INDIVIDUALES: PRODUCCIÓN FASE 1 (MATERIA PRIMA Y SILOS)
@@ -5261,7 +5289,7 @@ const existingClientIndex = dbClients.findIndex(x => {
 
             const idx = orders.findIndex(x => x.id === editingQuoteId);
             orders[idx] = qData;
-            db.collection("pedidos").doc(String(qData.id).replace(/\//g, '-')).set(qData)
+            db.collection("pedidos").doc(String(qData.id).replace(/\//g, '-')).set(marcarPedido(qData))
                 .then(() => showToast("Pedido actualizado en la nube."));
         } else {
             // ES UNA COTIZACIÓN NORMAL
@@ -5436,7 +5464,7 @@ const existingClientIndex = dbClients.findIndex(x => {
     if(source === 'orders') {
         target.saldo = target.total - (target.montoPagado || 0);
         target.estadoPago = target.saldo <= 0 ? 'COMPLETO' : 'PARCIAL';
-        db.collection("pedidos").doc(String(target.id).replace(/\//g, '-')).set(target);
+        db.collection("pedidos").doc(String(target.id).replace(/\//g, '-')).set(marcarPedido(target));
     } else {
         db.collection("cotizaciones").doc(String(target.id).replace(/\//g, '-')).set(target);
     }
@@ -5502,7 +5530,7 @@ function submitPayment(e) {
                     pagos: [pagoObj], estadoPago: (q.total - amount) <= 0 ? 'COMPLETO' : 'PARCIAL', pagoRechazado: false
                 };
                 
-                db.collection("pedidos").doc(String(newOrder.id).replace(/\//g, '-')).set(newOrder);
+                db.collection("pedidos").doc(String(newOrder.id).replace(/\//g, '-')).set(marcarPedido(newOrder));
                 db.collection("cotizaciones").doc(String(q.id).replace(/\//g, '-')).delete();
                 quotes = quotes.filter(x => x.id !== q.id); 
                 orders.unshift(newOrder);
@@ -5518,7 +5546,7 @@ function submitPayment(e) {
                 o.saldo = o.total - o.montoPagado; 
                 o.estadoPago = o.saldo <= 0 ? 'COMPLETO' : 'PARCIAL'; 
                 
-                db.collection("pedidos").doc(String(o.id).replace(/\//g, '-')).set(o);
+                db.collection("pedidos").doc(String(o.id).replace(/\//g, '-')).set(marcarPedido(o));
             }
 
             dbPendingVerifications.push({
@@ -5549,7 +5577,7 @@ function submitPayment(e) {
 
             if(approve) {
                 pago.verificado = true;
-                db.collection("pedidos").doc(String(o.id).replace(/\//g, '-')).set(o);
+                db.collection("pedidos").doc(String(o.id).replace(/\//g, '-')).set(marcarPedido(o));
                 showToast('Ingreso auditado. Dinero en Caja.');
             } else {
                 const pagoIndex = o.pagos.findIndex(pg => String(pg.idPago) === String(pId));
@@ -5561,7 +5589,7 @@ function submitPayment(e) {
                     o.estadoPago = o.saldo <= 0 ? 'COMPLETO' : 'PARCIAL';
                     o.pagoRechazado = true; 
                 }
-                db.collection("pedidos").doc(String(o.id).replace(/\//g, '-')).set(o);
+                db.collection("pedidos").doc(String(o.id).replace(/\//g, '-')).set(marcarPedido(o));
                 showToast('Pago revertido. Semáforos bloqueados.'); 
             }
             
@@ -5659,7 +5687,7 @@ function submitPayment(e) {
     const targetOrder = orders.find(o => o.id === orderId);
     if (targetOrder && targetOrder.items[itemIdx]) {
         targetOrder.items[itemIdx].obs = obs;
-        db.collection("pedidos").doc(String(targetOrder.id).replace(/\//g, '-')).set(targetOrder);
+        db.collection("pedidos").doc(String(targetOrder.id).replace(/\//g, '-')).set(marcarPedido(targetOrder));
         save();
     }
 
@@ -5689,7 +5717,7 @@ function submitPayment(e) {
         
         if(allFinished && o && o.status === 'PRODUCCION') {
             o.status = 'INVENTARIO';
-            db.collection("pedidos").doc(String(o.id).replace(/\//g, '-')).set(o);
+            db.collection("pedidos").doc(String(o.id).replace(/\//g, '-')).set(marcarPedido(o));
             showToast("Corte finalizado. Orden enviada a Inventario.");
         } else {
             showToast("Corte parcial finalizado.");
@@ -6258,6 +6286,8 @@ function renderSalidasEPS() {
     // CORRECCIÓN: Si el filtro está en blanco, se asume 'ALL' por defecto para que no esconda los datos
     const vM = (sM && sM.value) ? sM.value : 'ALL'; 
     const vV = (sV && sV.value) ? sV.value : 'ALL';
+    pedirPedidosDesde(claveDeFiltroMes(vM, mesesVisiblesSalidas)); // Carga rápida
+    mesesPedidosDisponiblesBarra().forEach(m => meses.add(m));
     if(sM) sM.innerHTML = `<option value="ALL">Mes actual + pendientes</option><option value="HISTORIAL" ${vM==='HISTORIAL'?'selected':''}>Todo el historial</option>` + Array.from(meses).sort().reverse().map(m => `<option value="${m}" ${vM===m?'selected':''}>${m}</option>`).join('');
     if(sV) sV.innerHTML = `<option value="ALL">Todos los vendedores</option>` + Array.from(vends).sort().map(v => `<option value="${v}" ${vV===v?'selected':''}>${v}</option>`).join('');
 
@@ -6283,7 +6313,7 @@ function renderSalidasEPS() {
     if(tvd) tvd.innerText = `${tM3.toFixed(2)} M3`;
     if(apd) apd.innerText = `Bs ${tM3 > 0 ? (tBs / tM3).toFixed(2) : '0.00'}`;
     tbody.innerHTML = (h || '<tr><td colspan="12" class="p-10 text-center font-bold text-slate-300 italic">No hay registros.</td></tr>')
-        + (vM === 'ALL' ? filaCargarMesAnteriorLista(orders.map(o => claveMesPedido(o)), mesesVisiblesSalidas, 'mesesVisiblesSalidas++; renderSalidasEPS();', 12) : '');
+        + (vM === 'ALL' ? filaCargarMesAnteriorLista(clavesConPrimerMes(orders.map(o => claveMesPedido(o))), mesesVisiblesSalidas, 'mesesVisiblesSalidas++; renderSalidasEPS();', 12) : '');
 }
 
 
@@ -6687,8 +6717,9 @@ function renderDashboard() {
     let mesFiltro = inputMes ? inputMes.value : '';
     if (!dashboardIniciado) { mesFiltro = claveMesHaceN(0); dashboardIniciado = true; } // La primera vez se abre en el mes actual
     const anioFiltro = selAnio?.value || '';
+    pedirPedidosDesde((anioFiltro === 'TODO' || (!anioFiltro && !mesFiltro)) ? 'TODO' : (anioFiltro ? anioFiltro + '-01' : mesFiltro)); // Carga rápida
     if (inputMes) { // Lista desplegable de meses
-        const mesesDash = [...new Set([claveMesHaceN(0), ...orders.map(o => claveMesPedido(o)), ...(dbCotizacionesPerdidas || []).map(q => claveMesPedido(q))])].filter(k => /^\d{4}-\d{2}$/.test(k)).sort().reverse();
+        const mesesDash = [...new Set([claveMesHaceN(0), ...mesesPedidosDisponibles(), ...orders.map(o => claveMesPedido(o)), ...(dbCotizacionesPerdidas || []).map(q => claveMesPedido(q))])].filter(k => /^\d{4}-\d{2}$/.test(k)).sort().reverse();
         inputMes.innerHTML = '<option value="">Elegir mes...</option>' + mesesDash.map(k => `<option value="${k}" ${k === mesFiltro ? 'selected' : ''}>${nombreMesLargo(k)}</option>`).join('');
         inputMes.value = mesFiltro;
     }
@@ -6705,7 +6736,7 @@ function renderDashboard() {
     
     // Lista de años disponibles para "Ver año completo"
     if (selAnio) {
-        const anios = [...new Set(orders.map(o => claveMesPedido(o).slice(0, 4)))].filter(a => /^\d{4}$/.test(a)).sort().reverse();
+        const anios = [...new Set(orders.map(o => claveMesPedido(o).slice(0, 4)).concat(mesesPedidosDisponibles().map(k => k.slice(0, 4))))].filter(a => /^\d{4}$/.test(a)).sort().reverse();
         selAnio.innerHTML = '<option value="">Ver año completo...</option>' + anios.map(a => `<option value="${a}" ${a === anioFiltro ? 'selected' : ''}>Año ${a}</option>`).join('')
             + `<option value="TODO" ${anioFiltro === 'TODO' ? 'selected' : ''}>Todo el historial</option>`;
     }
@@ -6819,7 +6850,7 @@ function renderDashboard() {
         justificacionCredito: justificacion.trim() 
     };
     
-    db.collection("pedidos").doc(String(newOrder.id).replace(/\//g, '-')).set(newOrder);
+    db.collection("pedidos").doc(String(newOrder.id).replace(/\//g, '-')).set(marcarPedido(newOrder));
     db.collection("cotizaciones").doc(String(q.id).replace(/\//g, '-')).delete();
     
     showToast('Aprobado a crédito. Nuevo pedido en producción: ' + nuevoPedidoId);
@@ -6859,6 +6890,7 @@ function renderDashboard() {
     const container = document.getElementById('historial-list');
     let rowsHtml = '';
     const esAuditor = currentUser && String(currentUser.email).toLowerCase() === 'administrador@plastensa.com';
+    pedirPedidosDesde(claveMesHaceN(mesesVisiblesPagos - 1)); // Carga rápida
     orders.forEach(o => {
         if (esAuditor && o.type !== 'CF') return; // ESCUDO FANTASMA
         if(o.pagos && o.pagos.length > 0) {
@@ -6885,7 +6917,7 @@ function renderDashboard() {
             // Botón para ver meses anteriores
             const clavesPagos = [];
             orders.forEach(o => (o.pagos || []).forEach(p => { if (p.verificado) clavesPagos.push(claveMesTexto(p.fecha)); }));
-            const filaMasPagos = filaCargarMesAnteriorLista(clavesPagos, mesesVisiblesPagos, 'mesesVisiblesPagos++; renderHistorialAdmin();', 8);
+            const filaMasPagos = filaCargarMesAnteriorLista(clavesConPrimerMes(clavesPagos), mesesVisiblesPagos, 'mesesVisiblesPagos++; renderHistorialAdmin();', 8);
             if(rowsHtml === '') { container.innerHTML = `<tr><td colspan="8" class="p-10 text-center font-bold text-slate-300 italic">No hay pagos verificados en este período</td></tr>` + filaMasPagos; }
             else { container.innerHTML = rowsHtml + filaMasPagos; }
         }
@@ -6911,6 +6943,7 @@ function renderDashboard() {
         function renderTesoreria() {
             // Mostrar TODOS los pedidos confirmados (tengan pagos registrados o no)
             const esAuditor = currentUser && String(currentUser.email).toLowerCase() === 'administrador@plastensa.com';
+            pedirPedidosDesde(claveMesHaceN(mesesVisiblesCobros - 1)); // Carga rápida
             const list = (esAuditor ? orders.filter(o => o.type === 'CF') : [...orders])
                 .filter(o => cobroEnMesesVisibles(o) || cobroPendiente(o)); // Mes actual + pendientes
             const filaMas = filaCargarMesAnterior(mesesVisiblesCobros, 'mesesVisiblesCobros++; renderTesoreria();', 7);
@@ -7041,6 +7074,7 @@ async function obtenerTodosLosDespachosNube() { // Para robots y auditorías: to
     return lista;
 }
 function primerMesERP() { // Mes del primer pedido registrado
+    if (modoPedidos === 'parcial' && primerMesPedidos) return primerMesPedidos;
     const claves = orders.map(o => claveMesPedido(o)).filter(k => /^\d{4}-\d{2}$/.test(k)).sort();
     return claves.length ? claves[0] : claveMesHaceN(0);
 }
@@ -7133,7 +7167,9 @@ function pedidoConPendientes(o) { // Pago, factura (si es CF) o despacho pendien
 }
 function filaCargarMesAnterior(meses, accionJs, columnas) {
     const desde = claveMesHaceN(meses - 1);
-    const hayMasAntiguos = orders.some(o => { const k = claveMesPedido(o); return k && k < desde; });
+    const hayMasAntiguos = modoPedidos === 'parcial'
+        ? (!!primerMesPedidos && primerMesPedidos < desde) // Carga rápida: se sabe por el primer mes registrado
+        : orders.some(o => { const k = claveMesPedido(o); return k && k < desde; });
     if (!hayMasAntiguos) {
         return `<tr><td colspan="${columnas}" style="padding:16px;text-align:center;font-size:11px;font-weight:700;color:#94a3b8;">No hay registros más antiguos.</td></tr>`;
     }
@@ -7159,6 +7195,8 @@ function filaCargarMesAnterior(meses, accionJs, columnas) {
             const valMes = selectMes.value || 'ALL';
             const valVend = selectVend.value || 'ALL';
             const valTexto = inputTexto ? inputTexto.value.toLowerCase() : '';
+            pedirPedidosDesde(claveDeFiltroMes(valMes, mesesVisiblesVentas)); // Carga rápida: trae los meses que se van a mostrar
+            mesesPedidosDisponiblesBarra().forEach(m => meses.add(m));
 
             let optionsMes = `<option value="ALL">Mes actual + pendientes</option><option value="HISTORIAL" ${valMes === 'HISTORIAL' ? 'selected' : ''}>Todo el historial</option>`;
             Array.from(meses).sort().reverse().forEach(m => { optionsMes += `<option value="${m}" ${valMes === m ? 'selected' : ''}>${m}</option>`; });
@@ -7316,6 +7354,7 @@ function filaCargarMesAnterior(meses, accionJs, columnas) {
                     </tr>`;
             });
             if (valMes === 'ALL' && !valTexto) html += filaCargarMesAnterior(mesesVisiblesVentas, 'mesesVisiblesVentas++; renderRegistroVentas();', 20);
+            if (valTexto) html += filaBuscarPedidosAntiguos(20, 'renderRegistroVentas');
             tbody.innerHTML = html || `<tr><td colspan="19" class="p-10 text-center font-bold text-slate-400 italic">No hay ventas que coincidan con el filtro.</td></tr>`;
             if(window.lucide) lucide.createIcons();
         }
@@ -7333,6 +7372,8 @@ function filaCargarMesAnterior(meses, accionJs, columnas) {
     const valMes = selectMes.value || 'ALL'; 
     const valVend = selectVend.value || 'ALL';
     const valTexto = inputTexto ? inputTexto.value.toLowerCase() : '';
+    pedirPedidosDesde(claveDeFiltroMes(valMes, mesesVisiblesEntregas)); // Carga rápida
+    mesesPedidosDisponiblesBarra().forEach(m => meses.add(m));
     
     let optionsMes = `<option value="ALL">Mes actual + pendientes</option><option value="HISTORIAL" ${valMes === 'HISTORIAL' ? 'selected' : ''}>Todo el historial</option>`; Array.from(meses).sort().reverse().forEach(m => { optionsMes += `<option value="${m}" ${valMes === m ? 'selected' : ''}>${m}</option>`; }); selectMes.innerHTML = optionsMes;
     let optionsVend = `<option value="ALL">Todos los vendedores</option>`; Array.from(vendedores).sort().forEach(v => { optionsVend += `<option value="${v}" ${valVend === v ? 'selected' : ''}>${v}</option>`; }); selectVend.innerHTML = optionsVend;
@@ -7412,6 +7453,7 @@ function filaCargarMesAnterior(meses, accionJs, columnas) {
 
     totalDisplay.innerText = `${totalM3.toFixed(2)} M3`;
     if (valMes === 'ALL' && !valTexto) html += filaCargarMesAnterior(mesesVisiblesEntregas, 'mesesVisiblesEntregas++; renderMasterLog();', 15);
+    if (valTexto) html += filaBuscarPedidosAntiguos(15, 'renderMasterLog');
     tbody.innerHTML = html || '<tr><td colspan="14" class="p-10 text-center font-bold text-slate-300 italic">No hay registros con estos filtros.</td></tr>';
     if(window.lucide) lucide.createIcons();
 }
@@ -7422,6 +7464,7 @@ function filaCargarMesAnterior(meses, accionJs, columnas) {
             const totalDisplay = document.getElementById('plan-day-total');
             if(!dateStr) { tbody.innerHTML = `<tr><td colspan="11" class="p-10 text-center font-bold text-slate-400 italic">Selecciona fecha</td></tr>`; totalDisplay.innerText = "0.00 M3"; return; }
             const daySchedules = dbSchedules.filter(s => s.date === dateStr); let html = ''; let totalVolDia = 0;
+            pedirPedidosFaltantes(daySchedules.map(s => s.orderId)); // Carga rápida: pedidos de días pasados
             daySchedules.forEach(s => {
                 const o = orders.find(x => x.id === s.orderId); if(!o) return;
                 const item = o.items[s.itemIdx]; if(!item) return;
@@ -7654,12 +7697,14 @@ function filaCargarMesAnterior(meses, accionJs, columnas) {
     if(window.lucide) lucide.createIcons();
 }
 
-function anularDespacho(idTicket) {
+async function anularDespacho(idTicket) {
     if (!confirm(`¿Estás seguro de que deseas ANULAR el despacho ${idTicket}?\n\nEsta acción devolverá el material al inventario físico, reabrirá el saldo de entrega en el pedido y descontará el flete al chofer. ESTA ACCIÓN NO SE PUEDE DESHACER.`)) return;
 
     const t = buscarTicketDespacho(idTicket); // También tickets antiguos consultados a la nube
     if (!t) return alert("Ticket no encontrado.");
-    const o = orders.find(x => x.id === t.orderId);
+    let o;
+    try { o = await obtenerPedido(t.orderId); } // Carga rápida: lo pide a la nube si es antiguo
+    catch (err) { return alert("❌ No se pudo consultar el pedido en la nube. Revise su conexión. No se anuló nada."); }
     
     if (o) {
         t.items.forEach(it => {
@@ -7701,7 +7746,7 @@ function anularDespacho(idTicket) {
         
         if (todoCortado) { o.status = 'INVENTARIO'; } else { o.status = 'PRODUCCION'; }
         
-        db.collection("pedidos").doc(String(o.id).replace(/\//g, '-')).set(o);
+        db.collection("pedidos").doc(String(o.id).replace(/\//g, '-')).set(marcarPedido(o));
     }
 
     db.collection("despachos_tickets").doc(String(idTicket).replace(/\//g, '-')).delete();
@@ -7750,6 +7795,7 @@ function renderTransporte() {
 
     // 2. Control de Bolsillos (Pedidos con transporte cobrado > 0)
     const desdeMesBol = claveMesHaceN(mesesVisiblesBolsillos - 1);
+    pedirPedidosDesde(desdeMesBol); // Carga rápida
     const ordenesConFlete = orders.filter(o => o.trans > 0 && claveMesPedido(o) >= desdeMesBol); // Solo meses visibles
     const filaMasBol = filaCargarMesAnteriorDespachos(mesesVisiblesBolsillos, 'bolsillos', 4);
     if(ordenesConFlete.length === 0) {
@@ -7817,6 +7863,7 @@ function renderTransporteDetail() {
         return;
     }
 
+    pedirPedidosFaltantes(filtrados.map(t => t.orderId)); // Carga rápida: pedidos de viajes antiguos
     tbody.innerHTML = filtrados.map(t => {
         const o = orders.find(x => x.id === t.orderId);
         if(!o) return '';
@@ -8861,6 +8908,7 @@ function renderSalaCorte() {
 
     const searchOrdenes = document.getElementById('filtro-corte-ordenes') ? document.getElementById('filtro-corte-ordenes').value.toLowerCase() : '';
     if(searchOrdenes) {
+        pedirPedidosFaltantes(pendingSchedules.map(s => s.orderId)); // Carga rápida
         pendingSchedules = pendingSchedules.filter(s => {
             const o = orders.find(x => x.id === s.orderId);
             if(!o) return false;
@@ -9587,7 +9635,7 @@ function procesarEjecucionCorte() {
             });
             if(todoCortado && o.status === 'PRODUCCION') {
                 o.status = 'INVENTARIO';
-                db.collection("pedidos").doc(String(o.id).replace(/\//g, '-')).set(o);
+                db.collection("pedidos").doc(String(o.id).replace(/\//g, '-')).set(marcarPedido(o));
             }
         }
     });
@@ -9921,9 +9969,12 @@ function pintarTablaCortes(filtrados, tbody) {
     if(window.lucide) lucide.createIcons();
 }
 
-function anularTandaCorte(id) {
+async function anularTandaCorte(id) {
     const reporte = dbReportesCorte.find(r => r.id === id);
     if(!reporte) return alert("Reporte no encontrado.");
+    try { // Carga rápida: pedidos de la tanda que no estén en memoria
+        await asegurarPedidosPorIds((reporte.detalleCortes || []).map(c => { const s = dbSchedules.find(x => x.id === c.schedId); return s ? s.orderId : null; }));
+    } catch (err) { return alert("❌ No se pudieron consultar los pedidos en la nube. Revise su conexión. No se anuló nada."); }
 
     let bloqueoDespacho = false;
     let ordenesAfectadas = new Set();
@@ -10019,7 +10070,7 @@ function anularTandaCorte(id) {
         const o = orders.find(x => x.id === orderId);
         if(o && o.status === 'INVENTARIO') {
             o.status = 'PRODUCCION';
-            db.collection("pedidos").doc(String(o.id).replace(/\//g, '-')).set(o);
+            db.collection("pedidos").doc(String(o.id).replace(/\//g, '-')).set(marcarPedido(o));
         }
     });
 
@@ -10354,7 +10405,7 @@ function forzarDespachoAdmin() {
     if (!pedidoDespachoActivo) return;
     if (currentUser && currentUser.role === 'ADMIN') {
         pedidoDespachoActivo.overrideDespacho = true;
-        db.collection("pedidos").doc(String(pedidoDespachoActivo.id).replace(/\//g, '-')).set(pedidoDespachoActivo);
+        db.collection("pedidos").doc(String(pedidoDespachoActivo.id).replace(/\//g, '-')).set(marcarPedido(pedidoDespachoActivo));
         save();
         showToast("Restricción levantada. Guardado en la nube.");
     } else {
@@ -10362,7 +10413,7 @@ function forzarDespachoAdmin() {
         const admin = dbIntSellers.find(u => u.role === 'ADMIN' && u.pass === pin);
         if (admin) {
             pedidoDespachoActivo.overrideDespacho = true;
-            db.collection("pedidos").doc(String(pedidoDespachoActivo.id).replace(/\//g, '-')).set(pedidoDespachoActivo);
+            db.collection("pedidos").doc(String(pedidoDespachoActivo.id).replace(/\//g, '-')).set(marcarPedido(pedidoDespachoActivo));
             save();
             showToast("Autorizado en la nube por: " + admin.name);
         } else {
@@ -10445,7 +10496,7 @@ async function ejecutarDespacho() {
         batch.set(ticketRef, ticket);
         
         const pedidoRef = db.collection("pedidos").doc(String(o.id).replace(/\//g, '-'));
-        batch.set(pedidoRef, o);
+        batch.set(pedidoRef, marcarPedido(o));
         
         await batch.commit(); 
         save(); 
@@ -10466,6 +10517,16 @@ async function ejecutarDespacho() {
 }
 
 function imprimirTicketTermico(t, prevWindow = null) {
+    // Carga rápida: si el pedido no está en memoria, se abre la ventana ya (para que el navegador no la bloquee) y se consulta la nube
+    const tk = (typeof t === 'string') ? buscarTicketDespacho(t) : t;
+    if (modoPedidos === 'parcial' && tk && tk.items && tk.orderId && !buscarPedidoEnMemoria(tk.orderId)) {
+        const win = prevWindow || window.open('', '', 'width=400,height=600');
+        obtenerPedido(tk.orderId).catch(() => null).then(() => imprimirTicketTermicoInterno(tk, win));
+        return;
+    }
+    return imprimirTicketTermicoInterno(t, prevWindow);
+}
+function imprimirTicketTermicoInterno(t, prevWindow = null) {
     // DEFENSIVO: Si t es solo un ID de texto (Ej: TKT-12345), buscamos el objeto completo en la base de datos
     if (typeof t === 'string') {
         t = buscarTicketDespacho(t); // También tickets antiguos consultados a la nube
@@ -11296,6 +11357,7 @@ async function cerrarMesCaja() {
         const u = cierres.length ? cierres[cierres.length - 1] : null;
         const mes = u ? mesSiguiente(u.mes) : claveMesHaceN(1); // Primer cierre: el mes anterior al actual
         if (mes >= claveMesHaceN(0)) return alert(`ℹ️ Todavía no se puede cerrar ${nombreMesLargo(mes)}: el mes aún no terminó.`);
+        await asegurarPedidosDesde(u ? mesSiguiente(u.mes) : 'TODO'); // Carga rápida: todos los cobros desde el último cierre
 
         // Regla: ningún pago pendiente de verificar en Tesorería con fecha hasta el fin del mes
         const pendientes = [];
@@ -11434,6 +11496,22 @@ function deleteMovimientoCaja(id) {
 function renderCajaGeneral() {
     const tbody = document.getElementById('caja-general-body');
     if(!tbody) return;
+
+    // Carga rápida (versión 17): los saldos necesitan todos los cobros desde el último cierre
+    if (modoPedidos === 'parcial') {
+        const filaEspera = `<tr><td colspan="7" class="p-8 text-center text-slate-400 font-bold italic">⏳ Cargando cobros desde la nube...</td></tr>`;
+        const esAud = currentUser && String(currentUser.email).toLowerCase() === 'administrador@plastensa.com';
+        const txtCaja = document.getElementById('caja-buscar-input') ? document.getElementById('caja-buscar-input').value : '';
+        const fDesde = document.getElementById('caja-filter-desde').value, fHasta = document.getElementById('caja-filter-hasta').value;
+        if (!esAud && !cierresCajaConfirmados) { tbody.innerHTML = filaEspera; return; }
+        const u = ultimoCierreCaja();
+        const claves = [ (esAud || !u) ? 'TODO' : mesSiguiente(u.mes) ];
+        if (txtCaja) claves.push('TODO');
+        else if (fDesde && fHasta) claves.push(claveMesCaja(fDesde) || 'TODO');
+        else claves.push(claveMesHaceN(mesesVisiblesCaja - 1));
+        const necesaria = claves.includes('TODO') ? 'TODO' : claves.sort()[0];
+        if (!ventanaPedidosLista(necesaria)) { tbody.innerHTML = filaEspera; return; }
+    }
     
     let movimientos = [];
     
@@ -12121,7 +12199,7 @@ async function ejecutarEmisionFactura() {
     o.estadoSiat = 'PROCESANDO';
     
     const safeId = String(o.id).replace(/\//g, '-');
-    db.collection("pedidos").doc(safeId).set(o);
+    db.collection("pedidos").doc(safeId).set(marcarPedido(o));
     renderRegistroVentas();
 
     // NUEVA LÓGICA MATEMÁTICA: INFLADO DE PRECIOS Y AJUSTE POR DESCUENTO
@@ -12272,14 +12350,14 @@ async function ejecutarEmisionFactura() {
                 };
                 db.collection("facturas_emitidas").doc(String(nuevaFacturaFiscal.id)).set(nuevaFacturaFiscal);
                 
-                db.collection("pedidos").doc(safeId).set(o);
+                db.collection("pedidos").doc(safeId).set(marcarPedido(o));
                 save();
                 renderRegistroVentas();
 
             } else {
                 // Si Systems Bolivia rechaza explícitamente el pedido, quitamos el candado para permitir corregir
                 o.estadoSiat = null;
-                db.collection("pedidos").doc(safeId).set(o);
+                db.collection("pedidos").doc(safeId).set(marcarPedido(o));
                 renderRegistroVentas();
                 alert("⚠️ SYSTEMS BOLIVIA RECHAZÓ EL PEDIDO:\n\n" + JSON.stringify(res, null, 2));
             }
@@ -12329,6 +12407,9 @@ function toggleViajeLiq(chk) {
 async function generarLiquidacion() {
     const seleccionados = Array.from(document.querySelectorAll('.viaje-chk:checked')).map(cb => cb.value);
     if(seleccionados.length === 0) return;
+    try { // Carga rápida: el pago al chofer se calcula con el flete del pedido
+        await asegurarPedidosPorIds(seleccionados.map(id => (buscarTicketDespacho(id) || {}).orderId));
+    } catch (err) { return alert("❌ No se pudieron consultar los pedidos en la nube. Revise su conexión."); }
 
     // VERIFICAR SI EL CHOFER YA TIENE UNA LIQUIDACIÓN PENDIENTE
     let liqPendiente = dbLiquidaciones.find(l => l.chofer === choferLiquidacionActiva && l.estado === 'PENDIENTE');
@@ -12771,7 +12852,7 @@ async function robotLimpiadorDespachos() {
 
             // Si el robot hizo alguna corrección de estado o cantidad, sobreescribe el pedido atascado en la nube
             if (huboCambios) {
-                await db.collection("pedidos").doc(String(o.id).replace(/\//g, '-')).set(o);
+                await db.collection("pedidos").doc(String(o.id).replace(/\//g, '-')).set(marcarPedido(o));
                 pedidosCorregidos++;
             }
         }
@@ -12845,7 +12926,7 @@ async function robotLimpiadorCortes() {
             if(todoCortado && o.status === 'PRODUCCION') {
                 o.status = 'INVENTARIO';
                 const oRef = db.collection("pedidos").doc(String(o.id).replace(/\//g, '-'));
-                batch.set(oRef, o);
+                batch.set(oRef, marcarPedido(o));
                 operacionesBatch++;
             }
         }
@@ -13286,6 +13367,8 @@ async function generarCierreMensualExcel() {
     }
 
     showToast("Generando Excel mensual... Por favor espere.");
+    try { await asegurarPedidosDesde(`${anioStr}-${mesStr}`); } // Carga rápida: pedidos de ese mes
+    catch (err) { return alert("❌ No se pudieron descargar los pedidos de ese mes. Revise su conexión."); }
 
     // Filtro inteligente de fechas
     const esDelMes = (fecha) => {
@@ -13506,6 +13589,7 @@ async function ejecutarRespaldoDiarioNube() {
         };
         const resultados = await Promise.all(colecciones.map(c => leerColeccion(c)));
         colecciones.forEach((c, i) => { backupData[c] = resultados[i]; });
+        if (modoPedidos === 'parcial' && Array.isArray(backupData.pedidos)) revisarMarcasPedidos(backupData.pedidos); // Red de seguridad de la carga rápida (en segundo plano)
 
         const urlGoogleScript = "https://script.google.com/macros/s/AKfycbzDjmWalQbHTLp-4vMwLT63txZuvCt0N03KptGRzF-D3D5r98_NJ1AS1jRt3rBVe6jU/exec";
 
@@ -13538,13 +13622,18 @@ async function robotRenombrarPedido() {
     const idViejo = prompt("🤖 ROBOT RENOMBRADOR\n\nIngrese el N° de Pedido INCORRECTO que desea cambiar\n(Ejemplo exacto: PED-0301-08/2026):");
     if(!idViejo) return;
     
-    const o = orders.find(x => x.id === idViejo);
+    let o;
+    try { o = await obtenerPedido(idViejo); } catch (err) { return alert("❌ No se pudo consultar la nube. Revise su conexión."); }
     if(!o) return alert("❌ Pedido no encontrado. Verifique haber escrito el código exactamente igual, incluyendo mayúsculas y guiones.");
     
     const idNuevo = prompt(`El pedido actual le pertenece a: ${o.client}\n\nIngrese el N° de Pedido CORRECTO al que desea cambiar:\n(Ejemplo: PED-0001-08/2026)`);
     if(!idNuevo) return;
     
-    const existe = orders.find(x => x.id === idNuevo);
+    let existe = orders.find(x => x.id === idNuevo);
+    if (!existe && modoPedidos === 'parcial') { // Carga rápida: también se revisa en la nube
+        try { existe = (await db.collection("pedidos").doc(idNuevo.replace(/\//g, '-')).get()).exists; }
+        catch (err) { return alert("❌ No se pudo consultar la nube. Revise su conexión."); }
+    }
     if(existe) return alert(`❌ El pedido ${idNuevo} ya existe en el sistema. No se puede duplicar.`);
     
     if(!confirm(`⚠️ ADVERTENCIA:\n\nSe cambiará el ID del pedido de:\n[${idViejo}]  ➔  [${idNuevo}]\n\nEsto también actualizará la Sala de Corte, Despachos y Tesorería.\n\n¿Desea Continuar?`)) return;
@@ -13556,7 +13645,7 @@ async function robotRenombrarPedido() {
 
         // 1. Crear el nuevo pedido y borrar el viejo
         const nuevoPedido = { ...o, id: idNuevo };
-        batch.set(db.collection("pedidos").doc(idNuevo.replace(/\//g, '-')), nuevoPedido);
+        batch.set(db.collection("pedidos").doc(idNuevo.replace(/\//g, '-')), marcarPedido(nuevoPedido));
         batch.delete(db.collection("pedidos").doc(idViejo.replace(/\//g, '-')));
 
         // 2. Actualizar Tarjetas de Corte (Programación)
@@ -13623,6 +13712,312 @@ async function robotRenombrarPedido() {
 // ==========================================
 // ORDENADOR INTELIGENTE DE PEDIDOS (RECIENTES ARRIBA)
 // ==========================================
+// =========================================================
+// CARGA RÁPIDA DE PEDIDOS (versión 17)
+// Cada pedido lleva dos marcas que se recalculan cada vez que se guarda:
+//   abierto  = true si tiene algo pendiente (cobro, pago sin verificar, factura CF, despacho, producción)
+//   mesClave = el mes más reciente entre su fecha, su número y sus pagos ("2026-12")
+// Con el interruptor encendido (plastensa_erp/config_pedidos.modoParcial), al abrir el ERP se descargan
+// solo los pedidos abiertos y los de los meses recientes; los demás se piden a la nube cuando hacen falta.
+// =========================================================
+function claveMesCualquiera(f) { // "4/12/2026", "4/12/2026, 10:00:00" o "2026-12-04" -> "2026-12"
+    const s = String(f || '').split(',')[0].trim();
+    if (/^\d{4}-\d{1,2}-\d{1,2}/.test(s)) { const p = s.split('-'); return `${p[0]}-${p[1].padStart(2, '0')}`; }
+    const p = s.split('/');
+    return (p.length === 3 && /^\d{4}$/.test(p[2].trim())) ? `${p[2].trim()}-${p[1].trim().padStart(2, '0')}` : '';
+}
+function claveMesDeIdPedido(id) { // "PED-0012-12/2026" o "15 - 12/2026" -> "2026-12"
+    const m = String(id || '').match(/(\d{1,2})\/(\d{4})\s*$/);
+    return m ? `${m[2]}-${m[1].padStart(2, '0')}` : '';
+}
+function calcularMesClavePedido(o) {
+    const claves = [claveMesCualquiera(o.date), claveMesDeIdPedido(o.id)];
+    (o.pagos || []).forEach(p => claves.push(claveMesCualquiera(p.fecha)));
+    const validas = claves.filter(k => /^\d{4}-\d{2}$/.test(k)).sort();
+    return validas.length ? validas[validas.length - 1] : '9999-99'; // Sin fecha legible: siempre se descarga
+}
+function calcularPedidoAbierto(o) {
+    if ((o.pagos || []).some(p => !p.verificado) || o.pagoRechazado || o.estadoSiat) return true;
+    if (pedidoAnulado(o)) return false;
+    return pedidoConPendientes(o) || (Number(o.saldo) || 0) > 0.009 || o.status === 'PRODUCCION' || o.status === 'INVENTARIO';
+}
+function marcarPedido(o) { // Se llama justo antes de guardar cualquier pedido en la nube
+    if (o && typeof o === 'object') {
+        o.abierto = calcularPedidoAbierto(o);
+        o.mesClave = calcularMesClavePedido(o);
+    }
+    return o;
+}
+function claveMesInicialPedidos() { // Mes actual y anterior; y siempre al menos 36 días atrás (el radar de post-venta mira 28-35 días)
+    const d = new Date(); d.setDate(d.getDate() - 36);
+    const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    return k < claveMesHaceN(1) ? k : claveMesHaceN(1);
+}
+function mesAnteriorClave(k) {
+    let [a, m] = k.split('-').map(Number); m--; if (m < 1) { m = 12; a--; }
+    return `${a}-${String(m).padStart(2, '0')}`;
+}
+function mesesPedidosDisponibles() { // "YYYY-MM" desde el primer pedido hasta hoy (solo en carga rápida)
+    if (modoPedidos !== 'parcial' || !/^\d{4}-\d{2}$/.test(primerMesPedidos)) return [];
+    const lista = []; let k = claveMesHaceN(0), n = 0;
+    while (k >= primerMesPedidos && n++ < 600) { lista.push(k); k = mesAnteriorClave(k); }
+    return lista;
+}
+function mesesPedidosDisponiblesBarra() { return mesesPedidosDisponibles().map(k => `${k.slice(5)}/${k.slice(0, 4)}`); } // "MM/YYYY"
+function clavesConPrimerMes(claves) { // Para los botones "Cargar mes anterior": hay más si existe el primer mes
+    return (modoPedidos === 'parcial' && primerMesPedidos) ? claves.concat([primerMesPedidos]) : claves;
+}
+function claveDeFiltroMes(valMes, mesesVisibles) { // 'ALL' | 'HISTORIAL' | 'MM/YYYY' -> desde qué mes hacen falta pedidos
+    if (valMes === 'HISTORIAL') return 'TODO';
+    const m = String(valMes || '').match(/^(\d{2})\/(\d{4})$/);
+    if (m) return `${m[2]}-${m[1]}`;
+    return claveMesHaceN(mesesVisibles - 1);
+}
+
+function reconstruirOrders() {
+    const m = new Map();
+    pedidosSueltos.forEach((o, k) => m.set(k, o));
+    pedidosMapaB.forEach((o, k) => m.set(k, o));
+    pedidosMapaA.forEach((o, k) => m.set(k, o));
+    orders = [...m.values()].sort(ordenarPedidosRecientesPrimero);
+}
+function ventanaPedidosCubre(clave) { // ¿La nube ya confirmó todos los pedidos desde ese mes?
+    if (modoPedidos !== 'parcial') return true;
+    if (!syncPedidosA || desdeConfirmadoPedidos === null) return false;
+    if (desdeConfirmadoPedidos === '') return true;
+    if (clave === 'TODO') return false;
+    return /^\d{4}-\d{2}$/.test(clave) ? clave >= desdeConfirmadoPedidos : true;
+}
+function actualizarEstadoPedidos(redibujar) {
+    pedidosSincronizados = syncPedidosA && syncPedidosB;
+    actualizarAvisoSincronizacion();
+    esperasPedidos = esperasPedidos.filter(e => {
+        if (!ventanaPedidosCubre(e.clave)) return true;
+        clearTimeout(e.timer); e.resolve(); return false;
+    });
+    if (redibujar) { reconstruirOrders(); if (currentUser) renderAll(); }
+}
+function suscribirVentanaPedidos(desde) { // Pedidos con mesClave >= desde ('' = todos)
+    if (desuscribirPedidosB) desuscribirPedidosB();
+    const token = ++tokenVentanaPedidos;
+    syncPedidosB = false; // La numeración espera a que la nube confirme
+    const consulta = desde ? db.collection("pedidos").where("mesClave", ">=", desde) : db.collection("pedidos");
+    let recibido = false;
+    desuscribirPedidosB = consulta.onSnapshot({ includeMetadataChanges: true }, (snap) => {
+        if (token !== tokenVentanaPedidos || modoPedidos !== 'parcial') return;
+        const cambio = snap.docChanges().length > 0 || !recibido; recibido = true;
+        let confirmacion = false;
+        if (cambio || !snap.metadata.fromCache) {
+            const m = snap.metadata.fromCache ? new Map(pedidosMapaB) : new Map(); // Desde la memoria del equipo solo se suma
+            snap.forEach(d => { const o = d.data(); m.set(String(o.id), o); });
+            pedidosMapaB = m;
+        }
+        if (!snap.metadata.fromCache && (!syncPedidosB || desdeConfirmadoPedidos !== desde)) {
+            syncPedidosB = true; desdeConfirmadoPedidos = desde; confirmacion = true;
+        }
+        actualizarEstadoPedidos(cambio || confirmacion);
+    }, (err) => console.error('Error en el radar de pedidos recientes:', err));
+}
+function activarPedidosParcial(cfg) {
+    primerMesPedidos = cfg.primerMes || '';
+    if (modoPedidos === 'parcial') return;
+    if (desuscribirPedidosCompleto) { desuscribirPedidosCompleto(); desuscribirPedidosCompleto = null; }
+    modoPedidos = 'parcial';
+    syncPedidosA = false; syncPedidosB = false; desdeConfirmadoPedidos = null; pedidosSincronizados = false;
+    pedidosMapaA = new Map(); pedidosMapaB = new Map();
+    if (desdeMesPedidos === null) desdeMesPedidos = claveMesInicialPedidos();
+    let recibidoA = false;
+    desuscribirPedidosA = db.collection("pedidos").where("abierto", "==", true).onSnapshot({ includeMetadataChanges: true }, (snap) => {
+        if (modoPedidos !== 'parcial') return;
+        const cambio = snap.docChanges().length > 0 || !recibidoA; recibidoA = true;
+        if (cambio) { const m = new Map(); snap.forEach(d => { const o = d.data(); m.set(String(o.id), o); }); pedidosMapaA = m; }
+        let confirmacion = false;
+        if (!snap.metadata.fromCache && !syncPedidosA) { syncPedidosA = true; confirmacion = true; }
+        actualizarEstadoPedidos(cambio || confirmacion);
+    }, (err) => console.error('Error en el radar de pedidos abiertos:', err));
+    suscribirVentanaPedidos(desdeMesPedidos);
+}
+function activarPedidosCompleto() {
+    if (modoPedidos === 'completo') return;
+    if (desuscribirPedidosA) { desuscribirPedidosA(); desuscribirPedidosA = null; }
+    if (desuscribirPedidosB) { desuscribirPedidosB(); desuscribirPedidosB = null; }
+    tokenVentanaPedidos++;
+    modoPedidos = 'completo';
+    pedidosSincronizados = false;
+    esperasPedidos.forEach(e => { clearTimeout(e.timer); e.resolve(); }); esperasPedidos = [];
+    if (!desuscribirPedidosCompleto && escucharPedidosCompleto) desuscribirPedidosCompleto = escucharPedidosCompleto();
+}
+function pedirPedidosDesde(clave) { // Pide a la nube los pedidos cerrados desde ese mes ('TODO' = todos). No espera.
+    if (modoPedidos !== 'parcial') return;
+    let c;
+    if (clave === 'TODO') c = '';
+    else if (/^\d{4}-\d{2}$/.test(String(clave))) c = clave;
+    else return;
+    if (desdeMesPedidos === '') return;
+    if (c !== '' && desdeMesPedidos !== null && c >= desdeMesPedidos) return;
+    desdeMesPedidos = c;
+    suscribirVentanaPedidos(c);
+}
+function ventanaPedidosLista(clave) { pedirPedidosDesde(clave); return ventanaPedidosCubre(clave); }
+function asegurarPedidosDesde(clave) { // Igual, pero espera a que lleguen (para reportes, robots y exportaciones)
+    if (modoPedidos !== 'parcial') return Promise.resolve();
+    pedirPedidosDesde(clave);
+    if (ventanaPedidosCubre(clave)) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+        const espera = { clave, resolve };
+        espera.timer = setTimeout(() => {
+            esperasPedidos = esperasPedidos.filter(e => e !== espera);
+            reject(new Error('Tiempo de espera agotado al descargar pedidos'));
+        }, 180000);
+        esperasPedidos.push(espera);
+    });
+}
+function esperarVentanaPedidosActual() {
+    if (modoPedidos !== 'parcial') return Promise.resolve();
+    return asegurarPedidosDesde(desdeMesPedidos === '' ? 'TODO' : (desdeMesPedidos || claveMesHaceN(1)));
+}
+function buscarPedidoEnMemoria(id) { return orders.find(x => String(x.id).trim() === String(id).trim()); }
+async function obtenerPedido(id) { // Busca el pedido en memoria y, si no está, lo pide a la nube (lanza error si no hay conexión)
+    let o = buscarPedidoEnMemoria(id);
+    if (o || modoPedidos !== 'parcial' || !id) return o || null;
+    const d = await db.collection("pedidos").doc(String(id).trim().replace(/\//g, '-')).get();
+    if (d.exists) { const p = d.data(); pedidosSueltos.set(String(p.id), p); reconstruirOrders(); }
+    return buscarPedidoEnMemoria(id) || null;
+}
+async function asegurarPedidosPorIds(ids) { // Trae de la nube los pedidos indicados que no estén en memoria
+    if (modoPedidos !== 'parcial') return;
+    const faltan = [...new Set((ids || []).filter(Boolean).map(x => String(x).trim()))].filter(id => !buscarPedidoEnMemoria(id));
+    if (!faltan.length) return;
+    const docs = await Promise.all(faltan.map(id => db.collection("pedidos").doc(id.replace(/\//g, '-')).get()));
+    docs.forEach(d => { if (d.exists) { const p = d.data(); pedidosSueltos.set(String(p.id), p); } });
+    reconstruirOrders();
+}
+function pedirPedidosFaltantes(ids) { // Para pantallas: trae en segundo plano los pedidos que falten y vuelve a dibujar
+    if (modoPedidos !== 'parcial') return;
+    const faltan = [...new Set((ids || []).filter(Boolean).map(x => String(x).trim()))]
+        .filter(id => !pedidosSolicitados.has(id) && !buscarPedidoEnMemoria(id));
+    if (!faltan.length) return;
+    faltan.forEach(id => pedidosSolicitados.add(id));
+    Promise.all(faltan.map(id => db.collection("pedidos").doc(id.replace(/\//g, '-')).get()
+        .then(d => { if (d.exists) { const p = d.data(); pedidosSueltos.set(String(p.id), p); } })
+        .catch(() => pedidosSolicitados.delete(id))))
+        .then(() => { reconstruirOrders(); if (currentUser) renderAll(); });
+}
+function filaBuscarPedidosAntiguos(columnas, accionJs) { // Botón para buscar también en pedidos antiguos
+    if (modoPedidos !== 'parcial' || desdeMesPedidos === '') return '';
+    return `<tr><td colspan="${columnas}" style="padding:16px;text-align:center;"><button onclick="buscarEnPedidosAntiguos('${accionJs}')" style="background:#1e293b;color:#fff;border:none;padding:12px 24px;border-radius:12px;font-weight:900;font-size:12px;letter-spacing:.08em;text-transform:uppercase;cursor:pointer;">🔎 Buscar también en pedidos antiguos</button></td></tr>`;
+}
+async function buscarEnPedidosAntiguos(accionJs) {
+    showToast('🔎 Descargando todos los pedidos para buscar...');
+    try { await asegurarPedidosDesde('TODO'); }
+    catch (err) { return alert('❌ No se pudieron descargar los pedidos antiguos. Revise su conexión.'); }
+    if (accionJs && typeof window[accionJs] === 'function') window[accionJs]();
+}
+
+// Revisa y corrige las marcas de una lista de pedidos (con transacción, para no pisar cambios recientes)
+async function revisarMarcasPedidos(lista) {
+    let corregidos = 0;
+    for (const o of (lista || [])) {
+        if (!o || !o.id) continue;
+        const abierto = calcularPedidoAbierto(o), mesClave = calcularMesClavePedido(o);
+        if (o.abierto === abierto && o.mesClave === mesClave) continue;
+        const ref = db.collection("pedidos").doc(String(o.id).replace(/\//g, '-'));
+        try {
+            await db.runTransaction(async (tx) => {
+                const d = await tx.get(ref);
+                if (!d.exists) return;
+                const actual = d.data();
+                const a2 = calcularPedidoAbierto(actual), m2 = calcularMesClavePedido(actual);
+                if (actual.abierto !== a2 || actual.mesClave !== m2) { tx.update(ref, { abierto: a2, mesClave: m2 }); corregidos++; }
+            });
+        } catch (err) { console.warn('No se pudo corregir la marca del pedido', o.id, err); }
+    }
+    if (corregidos) console.log(`🏷️ Marcas de pedidos corregidas: ${corregidos}`);
+    return corregidos;
+}
+
+// ROBOT (solo admin): marca todos los pedidos, verifica y enciende la carga rápida
+async function robotPrepararPedidos() {
+    if (!currentUser || currentUser.role !== 'ADMIN') return alert("❌ Solo el administrador puede ejecutar este robot.");
+    const yaActivo = modoPedidos === 'parcial';
+    if (!confirm(yaActivo
+        ? "🏷️ REVISAR MARCAS DE PEDIDOS\n\nLa carga rápida ya está activa. El robot descargará todos los pedidos una vez, revisará sus marcas y corregirá las que estén mal.\n\n¿Continuar?"
+        : "🏷️ PREPARAR PEDIDOS Y ACTIVAR CARGA RÁPIDA\n\nEl robot:\n1. Descargará todos los pedidos una vez.\n2. Marcará cuáles tienen algo pendiente y de qué mes son.\n3. Verificará las marcas una por una.\n4. Solo si todo está bien, activará la carga rápida.\n\nNo se modifica ningún dato de los pedidos (solo se agregan las marcas).\n\nANTES DE CONTINUAR: todos los usuarios deben haber recargado el ERP con esta versión.\n\n¿Iniciar?")) return;
+    showToast('⏳ Revisando todos los pedidos... no cierres el ERP.');
+    try {
+        const snap = await db.collection("pedidos").get({ source: 'server' });
+        const docs = []; snap.forEach(d => docs.push(d));
+
+        // 1. Marcar los que no tengan la marca correcta (solo se escriben las dos marcas)
+        let batch = db.batch(), enLote = 0, marcados = 0;
+        for (const d of docs) {
+            const o = d.data();
+            const abierto = calcularPedidoAbierto(o), mesClave = calcularMesClavePedido(o);
+            if (o.abierto === abierto && o.mesClave === mesClave) continue;
+            batch.update(d.ref, { abierto: abierto, mesClave: mesClave }); marcados++;
+            if (++enLote === 400) { await batch.commit(); batch = db.batch(); enLote = 0; }
+        }
+        if (enLote > 0) await batch.commit();
+
+        // 2. Verificar desde la nube
+        const snap2 = await db.collection("pedidos").get({ source: 'server' });
+        let total = 0, abiertos = 0, malos = 0, primerMes = '';
+        const recientes = claveMesHaceN(1);
+        let enCargaRapida = 0;
+        snap2.forEach(d => {
+            const o = d.data(); total++;
+            if (o.abierto !== calcularPedidoAbierto(o) || o.mesClave !== calcularMesClavePedido(o)) malos++;
+            if (o.abierto) abiertos++;
+            if (o.abierto || o.mesClave >= recientes) enCargaRapida++;
+            const k = claveMesCualquiera(o.date);
+            if (/^\d{4}-\d{2}$/.test(k) && (!primerMes || k < primerMes)) primerMes = k;
+        });
+        if (malos > 0) return alert(`🛑 ROBOT DETENIDO\n\n${malos} pedidos no quedaron bien marcados (puede que alguien los esté modificando).\n\nLa carga rápida NO se activó; el ERP sigue como antes. Vuelva a ejecutar el robot en unos minutos.`);
+
+        // 3. Encender el interruptor
+        await db.collection("plastensa_erp").doc("config_pedidos").set({
+            modoParcial: true, primerMes: primerMes || claveMesHaceN(0),
+            fecha: Date.now(), usuario: currentUser.name, totalPedidos: total, abiertos: abiertos
+        }, { merge: true });
+        alert(`✅ ${yaActivo ? 'REVISIÓN COMPLETADA' : 'CARGA RÁPIDA ACTIVADA'}\n\nPedidos en total: ${total}\nCon algo pendiente: ${abiertos}\nMarcas corregidas ahora: ${marcados}\nVerificación: todo correcto.\n\nAl abrir el ERP se descargarán ${enCargaRapida} de ${total} pedidos (los pendientes y los de este mes y el anterior). Los demás se piden a la nube cuando hagan falta.`);
+    } catch (err) {
+        console.error('Error en el robot de pedidos:', err);
+        alert("❌ El robot se interrumpió (" + ((err && err.code) || 'error') + "). La carga rápida no se activó o quedó como estaba. Puede volver a ejecutarlo.");
+    }
+}
+async function desactivarCargaRapidaPedidos() {
+    if (!currentUser || currentUser.role !== 'ADMIN') return alert("❌ Solo el administrador puede hacer esto.");
+    if (!confirm("↩️ ¿Volver a descargar TODOS los pedidos al abrir el ERP (como antes de la versión 17)?\n\nNo se pierde ningún dato.")) return;
+    try {
+        await db.collection("plastensa_erp").doc("config_pedidos").set({ modoParcial: false, fechaDesactivacion: Date.now(), usuario: currentUser.name }, { merge: true });
+        alert("✅ Listo. El ERP vuelve a descargar todos los pedidos.");
+    } catch (err) { alert("❌ No se pudo cambiar (" + ((err && err.code) || 'error') + ")."); }
+}
+
+// Envoltorios: funciones que necesitan pedidos antiguos los piden a la nube antes de ejecutarse
+function envolverConPedidos(nombre, preparar) {
+    const original = window[nombre];
+    if (typeof original !== 'function') return;
+    window[nombre] = async function (...args) {
+        if (modoPedidos === 'parcial') {
+            try { await preparar(...args); }
+            catch (err) { console.error(err); return alert('❌ No se pudieron descargar los pedidos necesarios desde la nube. Revise su conexión e intente de nuevo.'); }
+        }
+        return original.apply(this, args);
+    };
+}
+function instalarEnvoltoriosPedidos() {
+    const todo = () => { showToast('⏳ Descargando el historial completo de pedidos...'); return asegurarPedidosDesde('TODO'); };
+    // Necesitan TODOS los pedidos
+    ['downloadBackup', 'exportarExcelMaestro', 'exportToCSV', 'robotLimpiadorDespachos', 'robotLimpiadorCortes',
+     'robotDepurarTarjetasCorte', 'robotRecuperarLiquidaciones'].forEach(n => envolverConPedidos(n, todo));
+    // Exportan lo mismo que muestra la pantalla
+    ['exportVentasCSV', 'exportLogCSV', 'exportSalidasCSV'].forEach(n => envolverConPedidos(n, () => esperarVentanaPedidosActual()));
+    // Reciben el número de pedido: lo buscan en la nube si no está en memoria
+    ['abrirModalEmitirFactura', 'abrirModalAnularFactura', 'descargarFacturaSiatGuardada', 'imprimirFacturaAnuladaLocal',
+     'resolverDudaSiat', 'seleccionarOrdenReporteEntregas', 'redirigirADespacho'].forEach(n => envolverConPedidos(n, (id) => obtenerPedido(id)));
+}
+
 function ordenarPedidosRecientesPrimero(a, b) {
     const extraer = (item) => {
         let anio = 0, mes = 0, num = 0, time = 0;
@@ -13806,6 +14201,9 @@ function buscarOrdenReporteEntregas() {
                 <div class="text-[9px] uppercase tracking-widest">${estadoTxt}</div>
             </button>`;
         }).join('');
+    }
+    if (modoPedidos === 'parcial' && desdeMesPedidos !== '') { // Carga rápida
+        dd.innerHTML += `<button type="button" onclick="buscarEnPedidosAntiguos('buscarOrdenReporteEntregas')" class="w-full text-center p-3 hover:bg-teal-50 text-[10px] font-black uppercase tracking-widest text-slate-500">🔎 Buscar también en pedidos antiguos</button>`;
     }
     dd.classList.remove('hidden');
 }
@@ -15528,6 +15926,7 @@ function renderBonosRRHH() {
             const p = o.date.split('/');
             if(p.length === 3) meses.add(`${p[1].padStart(2,'0')}/${p[2]}`);
         });
+        mesesPedidosDisponiblesBarra().forEach(m => meses.add(m)); // Carga rápida
         
         const mesesArray = Array.from(meses).sort().reverse();
         const valorActual = mesSelect.value;
@@ -15601,6 +16000,12 @@ function calcularGeneracionBono() {
     // 1. Calcular M3 Totales Vendidos en el Mes (Basado en Pedidos Reales)
     const [mm, yyyy] = mesFiltro.split('/');
     let totalM3Mes = 0;
+    if (!ventanaPedidosLista(`${yyyy}-${mm}`)) { // Carga rápida: se esperan los pedidos de ese mes
+        document.getElementById('bonos-m3-total').value = '⏳ Cargando...';
+        document.getElementById('bonos-m3-dia').value = '⏳ Cargando...';
+        if (tbody) tbody.innerHTML = `<tr><td colspan="6" class="p-6 text-center text-slate-400 font-bold italic">⏳ Cargando los pedidos de ${mesFiltro}...</td></tr>`;
+        return;
+    }
     
     orders.forEach(o => {
         const p = o.date.split('/'); // DD/MM/YYYY
@@ -15679,6 +16084,7 @@ function anularBonoTrabajador(idx) {
 }
 
 function guardarBorradorBono() {
+    if (String(document.getElementById('bonos-m3-total').value).includes('Cargando')) return alert("⏳ Espere a que terminen de cargar los pedidos del mes.");
     const mes = document.getElementById('bonos-mes').value;
     const promDiarioStr = document.getElementById('bonos-m3-dia').value;
     const m3TotalStr = document.getElementById('bonos-m3-total').value;
@@ -16252,7 +16658,7 @@ async function ejecutarAnulacionFactura() {
                 delete o.idInvoiceSiat;
                 
                 const safeId = String(o.id).replace(/\//g, '-');
-                db.collection("pedidos").doc(safeId).set(o);
+                db.collection("pedidos").doc(safeId).set(marcarPedido(o));
                 save();
                 
                 renderRegistroVentas(); // Refrescamos la tabla para que vuelva a mostrar "FACTURAR"
@@ -16445,7 +16851,7 @@ function resolverDudaSiat(orderId) {
 
     if (accion === '1') {
         o.estadoSiat = null;
-        db.collection("pedidos").doc(safeId).set(o);
+        db.collection("pedidos").doc(safeId).set(marcarPedido(o));
         save();
         renderRegistroVentas();
         showToast("🔓 Candado liberado. Ya puedes volver a facturar.");
@@ -16485,7 +16891,7 @@ function resolverDudaSiat(orderId) {
         db.collection("facturas_emitidas").doc(String(nuevaFacturaFiscal.id)).set(nuevaFacturaFiscal);
 
         // 3. Guardamos el pedido en Firebase
-        db.collection("pedidos").doc(safeId).set(o);
+        db.collection("pedidos").doc(safeId).set(marcarPedido(o));
         save();
         renderRegistroVentas();
         showToast("✅ Pedido sincronizado como FACTURADO correctamente.");
@@ -16605,6 +17011,7 @@ function rechazarPlanillaMensual() {
     });
 }
 
+instalarEnvoltoriosPedidos(); // Versión 17: carga rápida de pedidos
 renderAll();
     </script>
 </body>
