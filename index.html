@@ -2760,6 +2760,10 @@
 </button>
 <button onclick="robotFacturasSistemaAnterior()" class="col-span-1 md:col-span-2" style="background:#0f766e;color:#fff;border:none;padding:14px 16px;border-radius:12px;font-weight:900;font-size:11px;text-transform:uppercase;cursor:pointer;">🧾 Robot: marcar CF facturados con el sistema anterior</button>
 <button onclick="diagnosticoPedidosPendientes()" class="col-span-1 md:col-span-2" style="background:#eef2ff;color:#3730a3;border:none;padding:12px 16px;border-radius:12px;font-weight:900;font-size:11px;text-transform:uppercase;cursor:pointer;">🔎 Diagnóstico: ¿por qué hay tantos pedidos pendientes? (solo lectura)</button>
+<button onclick="robotPrepararCaja()" class="col-span-1 md:col-span-2 w-full bg-indigo-600 text-white px-8 py-6 rounded-xl font-black hover:bg-indigo-700 transition-colors flex flex-col items-center justify-center gap-3 shadow-lg">
+    <span>🏷️ ROBOT: PREPARAR CAJA Y ACTIVAR CARGA RÁPIDA DE CAJA</span>
+</button>
+<button onclick="desactivarCargaRapidaCaja()" class="col-span-1 md:col-span-2" style="background:#e2e8f0;color:#475569;border:none;padding:12px 16px;border-radius:12px;font-weight:900;font-size:11px;text-transform:uppercase;cursor:pointer;">↩️ Desactivar carga rápida de caja (volver a descargar todos los movimientos)</button>
 <button onclick="desactivarCargaRapidaPedidos()" class="col-span-1 md:col-span-2" style="background:#e2e8f0;color:#475569;border:none;padding:12px 16px;border-radius:12px;font-weight:900;font-size:11px;text-transform:uppercase;cursor:pointer;">↩️ Desactivar carga rápida (volver a descargar todos los pedidos)</button>
 
                         </div>
@@ -3505,6 +3509,12 @@
         let escucharPedidosCompleto = null, tokenVentanaPedidos = 0;
         let esperasPedidos = [], pedidosSolicitados = new Set();
         let cierresCajaConfirmados = false;
+        // CARGA RÁPIDA DE CAJA GENERAL (versión 18)
+        let modoCaja = null;                    // null = aún no se sabe; 'completo' = todos los movimientos; 'parcial' = desde el último cierre
+        let primerMesCaja = '';
+        let desdeMesCaja = null, desdeConfirmadoCaja = null;
+        let syncCaja = false, desuscribirCaja = null, desuscribirCajaCompleto = null, escucharCajaCompleto = null, tokenCaja = 0;
+        let esperasCaja = [];
 
         function actualizarAvisoSincronizacion() {
             const listo = erpDataLoaded && productosCargados && pedidosSincronizados && cotizacionesSincronizadas;
@@ -4014,7 +4024,7 @@ function iniciarRadar(userEmail) {
             // Rescate de datos viejos (si el sistema aún no ha migrado del todo)
             if (data.products && products.length === 0) products = JSON.parse(data.products);
             if (data.dbClients && dbClients.length === 0) dbClients = JSON.parse(data.dbClients);
-            if (data.dbMovimientosCaja && dbMovimientosCaja.length === 0) dbMovimientosCaja = JSON.parse(data.dbMovimientosCaja);
+            if (modoCaja !== 'parcial' && data.dbMovimientosCaja && dbMovimientosCaja.length === 0) dbMovimientosCaja = JSON.parse(data.dbMovimientosCaja);
 
             dbExtSellers = data.dbExtSellers ? JSON.parse(data.dbExtSellers) : [];
             dbIntSellers = data.dbIntSellers ? JSON.parse(data.dbIntSellers) : [];
@@ -4091,7 +4101,9 @@ function iniciarRadar(userEmail) {
         if (currentUser && pestanaActiva === 'caja-general') renderCajaGeneral();
     }, (error) => console.warn("Cierres de caja sin acceso:", error.code));
 
-    db.collection("caja_general").orderBy("id", "desc").onSnapshot((snapshot) => {
+    // CAJA, MODO COMPLETO: igual que antes (mientras no se active la carga rápida de caja)
+    escucharCajaCompleto = () => db.collection("caja_general").orderBy("id", "desc").onSnapshot((snapshot) => {
+        if (modoCaja !== 'completo') return;
         let temp = [];
         snapshot.forEach(doc => temp.push(doc.data()));
         dbMovimientosCaja = temp;
@@ -4213,9 +4225,11 @@ function iniciarRadar(userEmail) {
     db.collection("plastensa_erp").doc("config_pedidos").onSnapshot({ includeMetadataChanges: true }, (doc) => {
         const cfg = doc.exists ? doc.data() : {};
         if (cfg.modoParcial === true) activarPedidosParcial(cfg); else activarPedidosCompleto();
+        if (cfg.cajaParcial === true) activarCajaParcial(cfg); else activarCajaCompleto(); // Versión 18
     }, (err) => { // Sin permiso o error: todo como antes
         console.warn('Interruptor de pedidos no disponible:', err);
         activarPedidosCompleto();
+        activarCajaCompleto();
     });
 
     // RADARES INDIVIDUALES: PRODUCCIÓN FASE 1 (MATERIA PRIMA Y SILOS)
@@ -11158,7 +11172,7 @@ function anularPedido(id) {
             const fechaHoyDev = `${hoyDev.getDate()}/${hoyDev.getMonth() + 1}/${hoyDev.getFullYear()}`;
             pagosEnMesCerrado.forEach((p, i) => {
                 const movDev = { id: Date.now() + i, fecha: fechaHoyDev, monto: parseFloat(p.monto) || 0, desc: `DEVOLUCIÓN – ANULACIÓN ${id} (${o.client})`, categoria: '↩️ Devolución por anulación', salida: p.cuenta, entrada: '' };
-                db.collection("caja_general").doc(String(movDev.id)).set(movDev);
+                db.collection("caja_general").doc(String(movDev.id)).set(marcarMovCaja(movDev));
             });
         }
 
@@ -11367,6 +11381,7 @@ async function cerrarMesCaja() {
         const mes = u ? mesSiguiente(u.mes) : claveMesHaceN(1); // Primer cierre: el mes anterior al actual
         if (mes >= claveMesHaceN(0)) return alert(`ℹ️ Todavía no se puede cerrar ${nombreMesLargo(mes)}: el mes aún no terminó.`);
         await asegurarPedidosDesde(u ? mesSiguiente(u.mes) : 'TODO'); // Carga rápida: todos los cobros desde el último cierre
+        await asegurarCajaDesde(u ? mesSiguiente(u.mes) : 'TODO');
 
         // Regla: ningún pago pendiente de verificar en Tesorería con fecha hasta el fin del mes
         const pendientes = [];
@@ -11422,7 +11437,10 @@ async function reabrirUltimoMesCaja() {
 
 function filaCargarMesAnteriorCaja(movimientosTodos) {
     const desde = claveMesHaceN(mesesVisiblesCaja - 1);
-    const hayMas = movimientosTodos.some(m => { const k = claveMesCaja(m.fecha); return k && k < desde; });
+    const primeros = [primerMesCaja, primerMesPedidos].filter(k => /^\d{4}-\d{2}$/.test(k)).sort();
+    const hayMas = (modoCaja === 'parcial' && primeros.length) // Carga rápida: se sabe por el primer mes registrado
+        ? primeros[0] < desde
+        : movimientosTodos.some(m => { const k = claveMesCaja(m.fecha); return k && k < desde; });
     if (!hayMas) return `<tr><td colspan="7" style="padding:16px;text-align:center;font-size:11px;font-weight:700;color:#94a3b8;">No hay movimientos más antiguos.</td></tr>`;
     const [anio, mes] = claveMesHaceN(mesesVisiblesCaja).split('-');
     return `<tr><td colspan="7" style="padding:16px;text-align:center;"><button onclick="mesesVisiblesCaja++; renderCajaGeneral();" style="background:#1e293b;color:#fff;border:none;padding:12px 24px;border-radius:12px;font-weight:900;font-size:12px;letter-spacing:.08em;text-transform:uppercase;cursor:pointer;">⬇️ Cargar mes anterior (${mes}/${anio})</button></td></tr>`;
@@ -11506,9 +11524,9 @@ function renderCajaGeneral() {
     const tbody = document.getElementById('caja-general-body');
     if(!tbody) return;
 
-    // Carga rápida (versión 17): los saldos necesitan todos los cobros desde el último cierre
-    if (modoPedidos === 'parcial') {
-        const filaEspera = `<tr><td colspan="7" class="p-8 text-center text-slate-400 font-bold italic">⏳ Cargando cobros desde la nube...</td></tr>`;
+    // Carga rápida (versiones 17 y 18): los saldos necesitan todos los cobros y movimientos desde el último cierre
+    if (modoPedidos === 'parcial' || modoCaja === 'parcial') {
+        const filaEspera = `<tr><td colspan="7" class="p-8 text-center text-slate-400 font-bold italic">⏳ Cargando cobros y movimientos desde la nube...</td></tr>`;
         const esAud = currentUser && String(currentUser.email).toLowerCase() === 'administrador@plastensa.com';
         const txtCaja = document.getElementById('caja-buscar-input') ? document.getElementById('caja-buscar-input').value : '';
         const fDesde = document.getElementById('caja-filter-desde').value, fHasta = document.getElementById('caja-filter-hasta').value;
@@ -11519,7 +11537,9 @@ function renderCajaGeneral() {
         else if (fDesde && fHasta) claves.push(claveMesCaja(fDesde) || 'TODO');
         else claves.push(claveMesHaceN(mesesVisiblesCaja - 1));
         const necesaria = claves.includes('TODO') ? 'TODO' : claves.sort()[0];
-        if (!ventanaPedidosLista(necesaria)) { tbody.innerHTML = filaEspera; return; }
+        const pedidosListos = ventanaPedidosLista(necesaria);
+        const cajaLista = ventanaCajaLista(necesaria);
+        if (!pedidosListos || !cajaLista) { tbody.innerHTML = filaEspera; return; }
     }
     
     let movimientos = [];
@@ -11817,11 +11837,11 @@ async function submitMovimientoCaja(e) {
         const m1 = { id: Date.now(), fecha: formattedDate, monto: montoSalida, desc: `[Cambio de Moneda] Retiro hacia ${entrada} - ${desc}`, categoria: categoria, salida: salida, entrada: '' };
         const m2 = { id: Date.now() + 1, fecha: formattedDate, monto: montoEntrada, desc: `[Cambio de Moneda] Ingreso desde ${salida} - ${desc}`, categoria: categoria, salida: '', entrada: entrada };
         
-        batch.set(db.collection("caja_general").doc(String(m1.id)), m1);
-        batch.set(db.collection("caja_general").doc(String(m2.id)), m2);
+        batch.set(db.collection("caja_general").doc(String(m1.id)), marcarMovCaja(m1));
+        batch.set(db.collection("caja_general").doc(String(m2.id)), marcarMovCaja(m2));
     } else {
         const mNormal = { id: Date.now(), fecha: formattedDate, monto: monto, desc: desc, categoria: categoria, salida: salida, entrada: entrada };
-        batch.set(db.collection("caja_general").doc(String(mNormal.id)), mNormal);
+        batch.set(db.collection("caja_general").doc(String(mNormal.id)), marcarMovCaja(mNormal));
     }
 
     if (window.liquidacionEnProceso) {
@@ -13376,7 +13396,7 @@ async function generarCierreMensualExcel() {
     }
 
     showToast("Generando Excel mensual... Por favor espere.");
-    try { await asegurarPedidosDesde(`${anioStr}-${mesStr}`); } // Carga rápida: pedidos de ese mes
+    try { await asegurarPedidosDesde(`${anioStr}-${mesStr}`); await asegurarCajaDesde(`${anioStr}-${mesStr}`); } // Carga rápida: pedidos y caja de ese mes
     catch (err) { return alert("❌ No se pudieron descargar los pedidos de ese mes. Revise su conexión."); }
 
     // Filtro inteligente de fechas
@@ -13599,6 +13619,7 @@ async function ejecutarRespaldoDiarioNube() {
         const resultados = await Promise.all(colecciones.map(c => leerColeccion(c)));
         colecciones.forEach((c, i) => { backupData[c] = resultados[i]; });
         if (modoPedidos === 'parcial' && Array.isArray(backupData.pedidos)) revisarMarcasPedidos(backupData.pedidos); // Red de seguridad de la carga rápida (en segundo plano)
+        if (modoCaja === 'parcial' && Array.isArray(backupData.caja_general)) revisarMarcasCaja(backupData.caja_general);
 
         const urlGoogleScript = "https://script.google.com/macros/s/AKfycbzDjmWalQbHTLp-4vMwLT63txZuvCt0N03KptGRzF-D3D5r98_NJ1AS1jRt3rBVe6jU/exec";
 
@@ -13697,14 +13718,15 @@ async function robotRenombrarPedido() {
         });
         
         dbMovimientosCaja.forEach(m => {
-            if (m.orden === idViejo) { m.orden = idNuevo; changedCentrales = true; }
-            if (m.desc && m.desc.includes(idViejo)) { m.desc = m.desc.replace(idViejo, idNuevo); changedCentrales = true; }
+            let cambioMov = false;
+            if (m.orden === idViejo) { m.orden = idNuevo; cambioMov = true; }
+            if (m.desc && m.desc.includes(idViejo)) { m.desc = m.desc.replace(idViejo, idNuevo); cambioMov = true; }
+            if (cambioMov && m.id) batch.set(db.collection("caja_general").doc(String(m.id)), marcarMovCaja(m)); // Versión 18: en su propio documento
         });
 
         if (changedCentrales) {
             batch.update(db.collection("plastensa_erp").doc("datos_centrales"), {
-                dbPendingVerifications: JSON.stringify(dbPendingVerifications),
-                dbMovimientosCaja: JSON.stringify(dbMovimientosCaja)
+                dbPendingVerifications: JSON.stringify(dbPendingVerifications)
             });
         }
 
@@ -13811,16 +13833,17 @@ function suscribirVentanaPedidos(desde) { // Pedidos con mesClave >= desde ('' =
     const token = ++tokenVentanaPedidos;
     syncPedidosB = false; // La numeración espera a que la nube confirme
     const consulta = desde ? db.collection("pedidos").where("mesClave", ">=", desde) : db.collection("pedidos");
-    let recibido = false;
+    let recibido = false, confirmada = false;
     desuscribirPedidosB = consulta.onSnapshot({ includeMetadataChanges: true }, (snap) => {
         if (token !== tokenVentanaPedidos || modoPedidos !== 'parcial') return;
         const cambio = snap.docChanges().length > 0 || !recibido; recibido = true;
         let confirmacion = false;
         if (cambio || !snap.metadata.fromCache) {
-            const m = snap.metadata.fromCache ? new Map(pedidosMapaB) : new Map(); // Desde la memoria del equipo solo se suma
+            const m = (snap.metadata.fromCache && !confirmada) ? new Map(pedidosMapaB) : new Map(); // Antes de la 1ª respuesta de la nube solo se suma
             snap.forEach(d => { const o = d.data(); m.set(String(o.id), o); });
             pedidosMapaB = m;
         }
+        if (!snap.metadata.fromCache) confirmada = true;
         if (!snap.metadata.fromCache && (!syncPedidosB || desdeConfirmadoPedidos !== desde)) {
             syncPedidosB = true; desdeConfirmadoPedidos = desde; confirmacion = true;
         }
@@ -14132,20 +14155,173 @@ async function desactivarCargaRapidaPedidos() {
     } catch (err) { alert("❌ No se pudo cambiar (" + ((err && err.code) || 'error') + ")."); }
 }
 
+// =========================================================
+// CARGA RÁPIDA DE CAJA GENERAL (versión 18)
+// Cada movimiento lleva mesClave (el mes de su fecha). Con el interruptor encendido
+// (plastensa_erp/config_pedidos.cajaParcial) se descargan solo los movimientos desde el mes
+// siguiente al último cierre; los anteriores se piden a la nube cuando hacen falta.
+// =========================================================
+function marcarMovCaja(m) {
+    if (m && typeof m === 'object') m.mesClave = claveMesCualquiera(m.fecha) || claveMesCaja(m.fecha) || '9999-99';
+    return m;
+}
+function claveMesInicialCaja() {
+    const u = ultimoCierreCaja();
+    const k = u ? mesSiguiente(u.mes) : claveMesHaceN(1);
+    return k < claveMesHaceN(0) ? k : claveMesHaceN(0);
+}
+function ventanaCajaCubre(clave) {
+    if (modoCaja !== 'parcial') return true;
+    if (!syncCaja || desdeConfirmadoCaja === null) return false;
+    if (desdeConfirmadoCaja === '') return true;
+    if (clave === 'TODO') return false;
+    return /^\d{4}-\d{2}$/.test(clave) ? clave >= desdeConfirmadoCaja : true;
+}
+function suscribirVentanaCaja(desde) {
+    if (desuscribirCaja) desuscribirCaja();
+    const token = ++tokenCaja;
+    syncCaja = false;
+    const consulta = desde ? db.collection("caja_general").where("mesClave", ">=", desde) : db.collection("caja_general");
+    let confirmada = false;
+    desuscribirCaja = consulta.onSnapshot({ includeMetadataChanges: true }, (snap) => {
+        if (token !== tokenCaja || modoCaja !== 'parcial') return;
+        const lista = []; snap.forEach(d => lista.push(d.data()));
+        if (snap.metadata.fromCache && !confirmada) { // Antes de la 1ª respuesta de la nube solo se suma (no se pierde lo que ya estaba)
+            const ids = new Set(lista.map(m => String(m.id)));
+            dbMovimientosCaja.forEach(m => { if (!ids.has(String(m.id))) lista.push(m); });
+        }
+        if (!snap.metadata.fromCache) {
+            confirmada = true;
+            if (!syncCaja || desdeConfirmadoCaja !== desde) { syncCaja = true; desdeConfirmadoCaja = desde; }
+        }
+        dbMovimientosCaja = lista.sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0)); // Igual que antes: más reciente primero
+        esperasCaja = esperasCaja.filter(e => { if (!ventanaCajaCubre(e.clave)) return true; clearTimeout(e.timer); e.resolve(); return false; });
+        if (currentUser) renderCajaGeneral();
+    }, (err) => console.warn('Caja sin acceso o con error:', err && err.code));
+}
+function activarCajaParcial(cfg) {
+    primerMesCaja = cfg.primerMesCaja || '';
+    if (modoCaja === 'parcial') return;
+    if (desuscribirCajaCompleto) { desuscribirCajaCompleto(); desuscribirCajaCompleto = null; }
+    modoCaja = 'parcial';
+    syncCaja = false; desdeConfirmadoCaja = null;
+    if (desdeMesCaja === null) desdeMesCaja = claveMesInicialCaja();
+    suscribirVentanaCaja(desdeMesCaja);
+}
+function activarCajaCompleto() {
+    if (modoCaja === 'completo') return;
+    if (desuscribirCaja) { desuscribirCaja(); desuscribirCaja = null; }
+    tokenCaja++;
+    modoCaja = 'completo';
+    esperasCaja.forEach(e => { clearTimeout(e.timer); e.resolve(); }); esperasCaja = [];
+    if (!desuscribirCajaCompleto && escucharCajaCompleto) desuscribirCajaCompleto = escucharCajaCompleto();
+}
+function pedirCajaDesde(clave) {
+    if (modoCaja !== 'parcial') return;
+    let c;
+    if (clave === 'TODO') c = '';
+    else if (/^\d{4}-\d{2}$/.test(String(clave))) c = clave;
+    else return;
+    if (desdeMesCaja === '') return;
+    if (c !== '' && desdeMesCaja !== null && c >= desdeMesCaja) return;
+    desdeMesCaja = c;
+    suscribirVentanaCaja(c);
+}
+function ventanaCajaLista(clave) { pedirCajaDesde(clave); return ventanaCajaCubre(clave); }
+function asegurarCajaDesde(clave) {
+    if (modoCaja !== 'parcial') return Promise.resolve();
+    pedirCajaDesde(clave);
+    if (ventanaCajaCubre(clave)) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+        const espera = { clave, resolve };
+        espera.timer = setTimeout(() => { esperasCaja = esperasCaja.filter(e => e !== espera); reject(new Error('Tiempo de espera agotado al descargar la caja')); }, 180000);
+        esperasCaja.push(espera);
+    });
+}
+async function revisarMarcasCaja(lista) { // Corrige marcas faltantes o erróneas (con transacción)
+    let corregidos = 0;
+    for (const m of (lista || [])) {
+        if (!m || !m.id) continue;
+        const k = marcarMovCaja({ fecha: m.fecha }).mesClave;
+        if (m.mesClave === k) continue;
+        const ref = db.collection("caja_general").doc(String(m.id));
+        try {
+            await db.runTransaction(async (tx) => {
+                const d = await tx.get(ref);
+                if (!d.exists) return;
+                const k2 = marcarMovCaja({ fecha: d.data().fecha }).mesClave;
+                if (d.data().mesClave !== k2) { tx.update(ref, { mesClave: k2 }); corregidos++; }
+            });
+        } catch (err) { console.warn('No se pudo corregir la marca del movimiento', m.id, err); }
+    }
+    if (corregidos) console.log(`🏷️ Marcas de caja corregidas: ${corregidos}`);
+    return corregidos;
+}
+async function robotPrepararCaja() {
+    if (!currentUser || currentUser.role !== 'ADMIN' || esAuditorCaja()) return alert("❌ Solo el administrador puede ejecutar este robot.");
+    const yaActivo = modoCaja === 'parcial';
+    if (!yaActivo && !ultimoCierreCaja()) return alert("⛔ Primero cierre al menos un mes en Caja General (botón CERRAR MES).");
+    if (!confirm(yaActivo
+        ? "🏷️ REVISAR MARCAS DE CAJA\n\nLa carga rápida de caja ya está activa. El robot revisará las marcas de todos los movimientos y corregirá las que estén mal.\n\n¿Continuar?"
+        : "🏷️ PREPARAR CAJA Y ACTIVAR CARGA RÁPIDA\n\nEl robot:\n1. Descargará todos los movimientos de caja una vez.\n2. Les pondrá la marca del mes de su fecha.\n3. Verificará las marcas una por una.\n4. Solo si todo está bien, activará la carga rápida de caja.\n\nNo se modifica ningún monto, fecha ni cuenta.\n\nANTES: saque una captura de los saldos de las 8 cuentas para comparar después.\n\n¿Iniciar?")) return;
+    showToast('⏳ Revisando todos los movimientos de caja...');
+    try {
+        const snap = await db.collection("caja_general").get({ source: 'server' });
+        let batch = db.batch(), enLote = 0, marcados = 0;
+        const docs = []; snap.forEach(d => docs.push(d));
+        for (const d of docs) {
+            const k = marcarMovCaja({ fecha: d.data().fecha }).mesClave;
+            if (d.data().mesClave === k) continue;
+            batch.update(d.ref, { mesClave: k }); marcados++;
+            if (++enLote === 400) { await batch.commit(); batch = db.batch(); enLote = 0; }
+        }
+        if (enLote > 0) await batch.commit();
+        const snap2 = await db.collection("caja_general").get({ source: 'server' });
+        let total = 0, malos = 0, primer = '', sinFecha = 0, enCargaRapida = 0;
+        const desdeRapida = claveMesInicialCaja();
+        snap2.forEach(d => {
+            const m = d.data(); total++;
+            const k = marcarMovCaja({ fecha: m.fecha }).mesClave;
+            if (m.mesClave !== k) malos++;
+            if (k === '9999-99') sinFecha++;
+            else {
+                if (!primer || k < primer) primer = k;
+                if (k >= desdeRapida) enCargaRapida++;
+            }
+        });
+        if (malos > 0) return alert(`🛑 ROBOT DETENIDO\n\n${malos} movimientos no quedaron bien marcados. La carga rápida de caja NO se activó. Vuelva a ejecutar el robot en unos minutos.`);
+        await db.collection("plastensa_erp").doc("config_pedidos").set({
+            cajaParcial: true, primerMesCaja: primer || claveMesHaceN(0), fechaCaja: Date.now(), usuarioCaja: currentUser.name
+        }, { merge: true });
+        alert(`✅ ${yaActivo ? 'REVISIÓN COMPLETADA' : 'CARGA RÁPIDA DE CAJA ACTIVADA'}\n\nMovimientos en total: ${total}\nMarcas puestas ahora: ${marcados}\nMovimientos con fecha ilegible (se descargan siempre): ${sinFecha}\nVerificación: todo correcto.\n\nAl abrir el ERP se descargarán ${enCargaRapida + sinFecha} de ${total} movimientos (desde el mes siguiente al último cierre).\n\nCompare ahora los saldos de las 8 cuentas con su captura.`);
+    } catch (err) {
+        console.error('Error en el robot de caja:', err);
+        alert("❌ El robot se interrumpió (" + ((err && err.code) || 'error') + "). La carga rápida de caja no se activó. Puede volver a ejecutarlo.");
+    }
+}
+async function desactivarCargaRapidaCaja() {
+    if (!currentUser || currentUser.role !== 'ADMIN') return alert("❌ Solo el administrador puede hacer esto.");
+    if (!confirm("↩️ ¿Volver a descargar TODOS los movimientos de caja al abrir el ERP (como antes de la versión 18)?\n\nNo se pierde ningún dato.")) return;
+    try {
+        await db.collection("plastensa_erp").doc("config_pedidos").set({ cajaParcial: false, fechaDesactivacionCaja: Date.now() }, { merge: true });
+        alert("✅ Listo. La caja vuelve a descargar todos los movimientos.");
+    } catch (err) { alert("❌ No se pudo cambiar (" + ((err && err.code) || 'error') + ")."); }
+}
+
 // Envoltorios: funciones que necesitan pedidos antiguos los piden a la nube antes de ejecutarse
 function envolverConPedidos(nombre, preparar) {
     const original = window[nombre];
     if (typeof original !== 'function') return;
     window[nombre] = async function (...args) {
-        if (modoPedidos === 'parcial') {
+        if (modoPedidos === 'parcial' || modoCaja === 'parcial') {
             try { await preparar(...args); }
-            catch (err) { console.error(err); return alert('❌ No se pudieron descargar los pedidos necesarios desde la nube. Revise su conexión e intente de nuevo.'); }
+            catch (err) { console.error(err); return alert('❌ No se pudieron descargar los datos necesarios desde la nube. Revise su conexión e intente de nuevo.'); }
         }
         return original.apply(this, args);
     };
 }
 function instalarEnvoltoriosPedidos() {
-    const todo = () => { showToast('⏳ Descargando el historial completo de pedidos...'); return asegurarPedidosDesde('TODO'); };
+    const todo = () => { showToast('⏳ Descargando el historial completo...'); return Promise.all([asegurarPedidosDesde('TODO'), asegurarCajaDesde('TODO')]); };
     // Necesitan TODOS los pedidos
     ['downloadBackup', 'exportarExcelMaestro', 'exportToCSV', 'robotLimpiadorDespachos', 'robotLimpiadorCortes',
      'robotDepurarTarjetasCorte', 'robotRecuperarLiquidaciones'].forEach(n => envolverConPedidos(n, todo));
@@ -14154,6 +14330,8 @@ function instalarEnvoltoriosPedidos() {
     // Reciben el número de pedido: lo buscan en la nube si no está en memoria
     ['abrirModalEmitirFactura', 'abrirModalAnularFactura', 'descargarFacturaSiatGuardada', 'imprimirFacturaAnuladaLocal',
      'resolverDudaSiat', 'seleccionarOrdenReporteEntregas', 'redirigirADespacho'].forEach(n => envolverConPedidos(n, (id) => obtenerPedido(id)));
+    // Renombrar pedido: también corrige movimientos de caja antiguos
+    envolverConPedidos('robotRenombrarPedido', () => { showToast('⏳ Descargando la caja completa...'); return asegurarCajaDesde('TODO'); });
 }
 
 function ordenarPedidosRecientesPrimero(a, b) {
@@ -16571,7 +16749,7 @@ async function robotMigradorDefinitivo() {
         
         if(btn) btn.innerText = "COPIANDO CAJA GENERAL... ESPERE";
         for(let m of dbMovimientosCaja) {
-            if(m.id) await db.collection("caja_general").doc(String(m.id)).set(m);
+            if(m.id) await db.collection("caja_general").doc(String(m.id)).set(marcarMovCaja(m));
         }
         
         if(btn) btn.innerText = "COPIANDO RRHH... ESPERE";
