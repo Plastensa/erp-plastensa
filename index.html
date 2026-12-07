@@ -1642,7 +1642,7 @@
                                     <input type="text" id="dir-int-ci" required placeholder="CI" class="w-full bg-slate-50 border p-3 rounded-xl font-bold outline-none focus:ring-2 focus:ring-blue-500">
                                     <input type="text" id="dir-int-phone" required placeholder="Celular" class="w-full bg-slate-50 border p-3 rounded-xl font-bold outline-none focus:ring-2 focus:ring-blue-500">
                                     <input type="email" id="dir-int-email" required placeholder="Correo Acceso" class="w-full bg-slate-50 border p-3 rounded-xl font-bold outline-none focus:ring-2 focus:ring-blue-500">
-                                    <input type="password" id="dir-int-pass" required placeholder="Contraseña" class="w-full bg-slate-50 border p-3 rounded-xl font-bold outline-none text-blue-600 focus:ring-2 focus:ring-blue-500">
+                                    <input type="password" id="dir-int-pass" style="display:none" placeholder="(ya no se usa)" class="w-full bg-slate-50 border p-3 rounded-xl font-bold outline-none text-blue-600 focus:ring-2 focus:ring-blue-500">
                                     <div class="col-span-2">
                                         <select id="dir-int-role" class="w-full bg-blue-50 border border-blue-100 p-3 rounded-xl font-black text-xs uppercase tracking-widest text-blue-700 outline-none">
                                             <option value="VENDEDOR">ROL: VENDEDOR (Acceso limitado)</option>
@@ -2760,6 +2760,7 @@
 </button>
 <button onclick="robotFacturasSistemaAnterior()" class="col-span-1 md:col-span-2" style="background:#0f766e;color:#fff;border:none;padding:14px 16px;border-radius:12px;font-weight:900;font-size:11px;text-transform:uppercase;cursor:pointer;">🧾 Robot: marcar CF facturados con el sistema anterior</button>
 <button onclick="diagnosticoPedidosPendientes()" class="col-span-1 md:col-span-2" style="background:#eef2ff;color:#3730a3;border:none;padding:12px 16px;border-radius:12px;font-weight:900;font-size:11px;text-transform:uppercase;cursor:pointer;">🔎 Diagnóstico: ¿por qué hay tantos pedidos pendientes? (solo lectura)</button>
+<button onclick="cambiarPinAutorizacion()" class="col-span-1 md:col-span-2" style="background:#0f172a;color:#fff;border:none;padding:16px;border-radius:12px;font-weight:900;font-size:12px;text-transform:uppercase;cursor:pointer;">🔑 Cambiar PIN de autorización del administrador</button>
 <button onclick="robotPrepararCaja()" class="col-span-1 md:col-span-2 w-full bg-indigo-600 text-white px-8 py-6 rounded-xl font-black hover:bg-indigo-700 transition-colors flex flex-col items-center justify-center gap-3 shadow-lg">
     <span>🏷️ ROBOT: PREPARAR CAJA Y ACTIVAR CARGA RÁPIDA DE CAJA</span>
 </button>
@@ -4065,7 +4066,7 @@ function iniciarRadar(userEmail) {
                 if(currentUser) renderAll();
             }
         } else if (!doc.metadata.fromCache) {
-            dbIntSellers = [{name: 'Administrador Planta', email: 'admin@plastensa.com', pass: '1234nando', ci:'0', phone:'0', role: 'ADMIN'}];
+            dbIntSellers = [{name: 'Administrador Planta', email: 'admin@plastensa.com', ci:'0', phone:'0', role: 'ADMIN'}];
             erpDataLoaded = true;
             save();
         }
@@ -4091,7 +4092,7 @@ function iniciarRadar(userEmail) {
         snapshot.forEach(doc => temp.push(doc.data()));
         dbClients = temp;
         if(currentUser) renderClientes();
-    });
+    }, (err) => console.warn('Clientes sin acceso para este usuario:', err && err.code)); // Operadores: sin acceso (reglas)
 
     // CIERRES MENSUALES DE CAJA (solo los ven quienes tienen acceso a la caja)
     db.collection("caja_cierres").onSnapshot({ includeMetadataChanges: true }, (snapshot) => {
@@ -4207,6 +4208,10 @@ function iniciarRadar(userEmail) {
         snapshot.forEach(doc => tempQ.push(doc.data()));
         quotes = tempQ.sort((a,b) => String(b.id).localeCompare(String(a.id)));
         if(currentUser) renderAll();
+    }, (err) => { // Operadores: sin acceso a cotizaciones (reglas). No hay nada que esperar.
+        console.warn('Cotizaciones sin acceso para este usuario:', err && err.code);
+        cotizacionesSincronizadas = true;
+        actualizarAvisoSincronizacion();
     });
 
     // PEDIDOS, MODO COMPLETO: igual que antes (se usa mientras no se active la carga rápida)
@@ -4276,7 +4281,7 @@ function iniciarRadar(userEmail) {
         snapshot.forEach(doc => tempL.push(doc.data()));
         dbLiquidaciones = tempL;
         if(currentUser) renderAll();
-    });
+    }, (err) => console.warn('Liquidaciones sin acceso para este usuario:', err && err.code)); // Solo administradores (reglas)
 
     // NUEVO RADAR: LIBRO DE FACTURAS FISCALES
     db.collection("facturas_emitidas").orderBy("timestamp", "desc").onSnapshot((snapshot) => {
@@ -4286,7 +4291,7 @@ function iniciarRadar(userEmail) {
         if(currentUser && pestanaActiva === 'facturas-admin') {
             if(typeof renderFacturasAdmin === 'function') renderFacturasAdmin();
         }
-    });
+    }, (err) => console.warn('Facturas sin acceso para este usuario:', err && err.code)); // Solo administradores (reglas)
 }
 
 // 3. Matriz Estricta de Roles y Permisos (Intacta)
@@ -4476,8 +4481,7 @@ function logout() {
                 ci: document.getElementById('dir-int-ci').value, 
                 phone: document.getElementById('dir-int-phone').value, 
                 email: document.getElementById('dir-int-email').value, 
-                pass: document.getElementById('dir-int-pass').value, 
-                role: document.getElementById('dir-int-role').value 
+                role: document.getElementById('dir-int-role').value // El PIN ya no se guarda aquí (versión 19) 
             };
             
             if (editingUserEmail) {
@@ -4500,7 +4504,7 @@ function logout() {
             document.getElementById('dir-int-ci').value = u.ci || '';
             document.getElementById('dir-int-phone').value = u.phone || '';
             document.getElementById('dir-int-email').value = u.email || '';
-            document.getElementById('dir-int-pass').value = u.pass || '';
+            document.getElementById('dir-int-pass').value = '';
             document.getElementById('dir-int-role').value = u.role || 'VENDEDOR';
             editingUserEmail = u.email;
             document.querySelector('form[onsubmit="addIntSeller(event)"] button[type="submit"]').innerText = "ACTUALIZAR CUENTA";
@@ -10433,15 +10437,14 @@ function forzarDespachoAdmin() {
         showToast("Restricción levantada. Guardado en la nube.");
     } else {
         const pin = prompt("Ingrese PIN de Administrador (Contraseña):");
-        const admin = dbIntSellers.find(u => u.role === 'ADMIN' && u.pass === pin);
-        if (admin) {
+        if (!pin) return;
+        verificarPinAdministrador(pin, pedidoDespachoActivo.id).then(nombre => {
+            if (!nombre) return alert("PIN Incorrecto.");
             pedidoDespachoActivo.overrideDespacho = true;
             db.collection("pedidos").doc(String(pedidoDespachoActivo.id).replace(/\//g, '-')).set(marcarPedido(pedidoDespachoActivo));
             save();
-            showToast("Autorizado en la nube por: " + admin.name);
-        } else {
-            alert("PIN Incorrecto.");
-        }
+            showToast("Autorizado en la nube por: " + nombre);
+        }).catch(() => alert("❌ No se pudo verificar el PIN. Revise su conexión e intente de nuevo."));
     }
 }
 
@@ -14107,6 +14110,53 @@ async function marcarFacturadoSistemaAnterior(orderId, marcar) {
     } catch (err) {
         console.error(err);
         alert("❌ No se pudo guardar. Revise su conexión e intente de nuevo.");
+    }
+}
+
+// =========================================================
+// PIN DE AUTORIZACIÓN DEL ADMINISTRADOR (versión 19)
+// El PIN se guarda en secretos/pin_autorizacion, que solo leen los administradores.
+// Para verificarlo, el equipo intenta registrar la autorización; las reglas de Firebase
+// la aceptan solo si el PIN coincide. Así el PIN nunca se descarga en los equipos de los demás.
+// =========================================================
+async function verificarPinAdministrador(pin, pedidoId) { // Devuelve el nombre de quien autoriza, o null si el PIN es incorrecto
+    const conLimite = (p) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej({ code: 'timeout' }), 15000))]);
+    const pinAntiguo = () => { const a = dbIntSellers.find(u => u.role === 'ADMIN' && u.pass && u.pass === pin); return a ? a.name : null; };
+    // 1. Si este equipo PUEDE leer el PIN, las reglas nuevas aún no están publicadas: se compara aquí (como antes)
+    try {
+        const s = await conLimite(db.collection("secretos").doc("pin_autorizacion").get({ source: 'server' }));
+        if (s.exists && s.data().pin) return s.data().pin === String(pin) ? 'Administrador (PIN)' : null;
+        return pinAntiguo(); // Todavía no se configuró el PIN nuevo
+    } catch (err) {
+        if (!err || err.code !== 'permission-denied') throw err; // Sin conexión u otro error
+    }
+    // 2. Reglas nuevas: Firebase acepta el registro de la autorización solo si el PIN coincide
+    try {
+        await conLimite(db.collection("autorizaciones").add({ pin: String(pin), pedido: String(pedidoId || ''), usuario: currentUser ? currentUser.name : '', fecha: Date.now() }));
+        return 'Administrador (PIN)';
+    } catch (err) {
+        if (err && err.code === 'timeout') throw err;
+        return pinAntiguo(); // Transición: mientras no exista el PIN nuevo, vale el antiguo del directorio
+    }
+}
+async function cambiarPinAutorizacion() {
+    if (!currentUser || currentUser.role !== 'ADMIN') return alert("❌ Solo el administrador puede cambiar el PIN.");
+    const p1 = prompt("🔑 NUEVO PIN DE AUTORIZACIÓN\n\nEs el PIN que el administrador escribe en el equipo de otro usuario para autorizar un despacho con pago pendiente.\n\nUse al menos 6 caracteres (mejor con letras y números):");
+    if (p1 === null) return;
+    if (String(p1).trim().length < 6) return alert("❌ El PIN debe tener al menos 6 caracteres.");
+    const p2 = prompt("Repita el nuevo PIN:");
+    if (p2 !== p1) return alert("❌ Los PIN no coinciden. No se cambió nada.");
+    try {
+        await db.collection("secretos").doc("pin_autorizacion").set({ pin: String(p1).trim(), fecha: Date.now(), usuario: currentUser.name });
+        // Se borran los PIN antiguos del directorio del personal (que descargan todos los usuarios)
+        let quitados = 0;
+        dbIntSellers.forEach(u => { if ('pass' in u) { delete u.pass; quitados++; } });
+        if (quitados) save();
+        alert(`✅ PIN de autorización guardado.\n\nSe borraron ${quitados} PIN/contraseñas antiguas del directorio del personal.\n\nDesde ahora el PIN solo lo conoce Firebase y los administradores.`);
+    } catch (err) {
+        console.error(err);
+        if (err && err.code === 'permission-denied') alert("⛔ Firebase no permitió guardar el PIN. Primero publique las reglas nuevas (incluyen la colección 'secretos').");
+        else alert("❌ No se pudo guardar el PIN. Revise su conexión.");
     }
 }
 
