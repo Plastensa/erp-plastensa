@@ -7306,7 +7306,7 @@ function filaCargarMesAnterior(meses, accionJs, columnas) {
                     } else if (o.facturadoExterno) {
                         htmlBotonesSiat = `
                             <div class="h-4 w-px bg-slate-300 mx-0.5"></div>
-                            <span class="bg-slate-100 text-slate-600 border border-slate-300 px-2 py-1 rounded-lg text-[9px] font-black shadow-sm inline-flex items-center gap-1 tracking-tight cursor-default" title="Facturado con el sistema anterior (fuera del ERP)">FACTURADO (SIST. ANTERIOR)</span>
+                            <span class="bg-slate-100 text-slate-600 border border-slate-300 px-2 py-1 rounded-lg text-[9px] font-black shadow-sm inline-flex items-center gap-1 tracking-tight cursor-default" title="Facturado con el sistema anterior (fuera del ERP)" ${(currentUser && currentUser.role === 'ADMIN') ? `onclick="marcarFacturadoSistemaAnterior('${o.id}', false)" style="cursor:pointer"` : ''}>FACTURADO (SIST. ANTERIOR)</span>
                         `;
                     } else if (o.estadoSiat === 'PROCESANDO') {
                         htmlBotonesSiat = `
@@ -7321,6 +7321,7 @@ function filaCargarMesAnterior(meses, accionJs, columnas) {
                             <button onclick="abrirModalEmitirFactura('${o.id}')" class="bg-purple-600 hover:bg-purple-700 text-white px-2.5 py-1 rounded-lg text-[9px] font-black shadow-sm transition-colors inline-flex items-center gap-1" title="Emitir Factura Oficial al SIAT">
                                 <i data-lucide="send" class="w-3 h-3"></i> FACTURAR
                             </button>
+                            <button onclick="marcarFacturadoSistemaAnterior('${o.id}', true)" class="bg-slate-100 hover:bg-slate-200 text-slate-600 border border-slate-300 px-2 py-1 rounded-lg text-[9px] font-black shadow-sm transition-colors inline-flex items-center gap-1" title="Marcar como facturado con el sistema anterior (fuera del ERP)">🧾 SIST. ANTERIOR</button>
                         `;
                     }
                 }
@@ -14056,6 +14057,33 @@ async function robotFacturasSistemaAnterior() {
     } catch (err) {
         console.error('Error en el robot de facturas del sistema anterior:', err);
         alert("❌ El robot se interrumpió (" + ((err && err.code) || 'error') + "). Puede volver a ejecutarlo sin problema.");
+    }
+}
+
+// Marcar / desmarcar UN pedido como facturado en el sistema anterior (solo admin)
+async function marcarFacturadoSistemaAnterior(orderId, marcar) {
+    if (!currentUser || currentUser.role !== 'ADMIN') return alert("❌ Solo el administrador puede hacer esto.");
+    const o = buscarPedidoEnMemoria(orderId);
+    if (!o) return alert("Pedido no encontrado.");
+    if (marcar && (o.type !== 'CF' || o.facturado || o.estadoSiat === 'PROCESANDO')) return alert("ℹ️ Este pedido no es un CF pendiente de factura.");
+    if (!confirm(marcar
+        ? `🧾 ¿Marcar el pedido ${o.id} (${o.client}) como FACTURADO CON EL SISTEMA ANTERIOR?\n\nEl botón FACTURAR desaparecerá y el pedido ya no figurará con factura pendiente.\n\n(Se puede deshacer haciendo clic en la etiqueta gris)`
+        : `↩️ ¿Quitar la marca 'Facturado con el sistema anterior' del pedido ${o.id} (${o.client})?\n\nVolverá a aparecer el botón FACTURAR.`)) return;
+    const ref = db.collection("pedidos").doc(String(o.id).replace(/\//g, '-'));
+    try {
+        await db.runTransaction(async (tx) => { // Se lee el pedido de la nube para no pisar otros cambios
+            const d = await tx.get(ref);
+            if (!d.exists) throw new Error('El pedido no existe en la nube');
+            const actual = d.data();
+            actual.facturadoExterno = marcar;
+            tx.update(ref, { facturadoExterno: marcar, abierto: calcularPedidoAbierto(actual), mesClave: calcularMesClavePedido(actual) });
+        });
+        o.facturadoExterno = marcar;
+        renderAll();
+        showToast(marcar ? `✅ ${o.id} marcado como facturado con el sistema anterior.` : `↩️ Marca quitada de ${o.id}.`);
+    } catch (err) {
+        console.error(err);
+        alert("❌ No se pudo guardar. Revise su conexión e intente de nuevo.");
     }
 }
 
