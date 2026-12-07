@@ -6963,6 +6963,8 @@ function claveMesHaceN(n) { // n = 0 es el mes actual, 1 el anterior, etc.
 // Ventanas de meses de los módulos de Finanzas y Logística
 let mesesVisiblesSalidas = 1, mesesVisiblesPagos = 1, mesesVisiblesFacturas = 1;
 let mesesVisiblesBolsillos = 1, mesesVisiblesLiquidaciones = 1, mesesVisiblesBitacora = 1;
+let mesesVisiblesDespachos = 1, mesesVisiblesBonos = 1;
+let ticketsPedidoNube = {}; // Tickets de un pedido consultados a la nube (Estado Entregas)
 let dbDespachosHistorial = null; // Viajes antiguos, descargados solo cuando el usuario lo pide
 
 function claveMesTimestamp(ts) { // 1733300000000 -> "2026-12"
@@ -7428,7 +7430,13 @@ function filaCargarMesAnterior(meses, accionJs, columnas) {
     let timeDesde = dateDesdeStr ? new Date(dateDesdeStr + "T00:00:00").getTime() : 0;
     let timeHasta = dateHastaStr ? new Date(dateHastaStr + "T23:59:59").getTime() : Infinity;
 
+    // Sin filtros: solo los meses visibles. Con filtros: todos los tickets cargados
+    const sinFiltrosDesp = !dateDesdeStr && !dateHastaStr && !search;
+    const desdeMesDesp = claveMesHaceN(mesesVisiblesDespachos - 1);
+    const filaMasDesp = sinFiltrosDesp ? filaCargarMesAnteriorLista(dbDespachos.map(t => claveMesTexto(t.fecha)), mesesVisiblesDespachos, 'mesesVisiblesDespachos++; renderDespacho();', 10) : '';
+
     const filtrados = dbDespachos.filter(t => {
+        if (sinFiltrosDesp && claveMesTexto(t.fecha) < desdeMesDesp) return false;
         let tTime = new Date(t.fecha.split(',')[0].split('/').reverse().join('-')).getTime();
         if(isNaN(tTime)) tTime = new Date(t.fecha.split(',')[0]).getTime(); 
         
@@ -7461,7 +7469,7 @@ function filaCargarMesAnterior(meses, accionJs, columnas) {
     });
     
     if(filtrados.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="10" class="p-8 text-center text-slate-400 font-bold italic">No hay despachos con estos filtros.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="10" class="p-8 text-center text-slate-400 font-bold italic">No hay despachos con estos filtros.</td></tr>` + filaMasDesp;
         return;
     }
 
@@ -7521,7 +7529,7 @@ function filaCargarMesAnterior(meses, accionJs, columnas) {
         });
     });
 
-    tbody.innerHTML = html;
+    tbody.innerHTML = html + filaMasDesp;
     if(window.lucide) lucide.createIcons();
 }
 
@@ -13670,6 +13678,12 @@ function seleccionarOrdenReporteEntregas(id) {
     document.getElementById('buscador-reporte-entregas').value = '';
     document.getElementById('dropdown-reporte-entregas').classList.add('hidden');
     renderDetalleEntregas();
+    // El ERP solo tiene en memoria los últimos 1.000 despachos: se piden a la nube TODOS los de este pedido
+    db.collection("despachos_tickets").where("orderId", "==", id).get().then(snap => {
+        const lista = []; snap.forEach(d => lista.push(d.data()));
+        ticketsPedidoNube[id] = lista;
+        if (ordenReporteActiva && ordenReporteActiva.id === id) renderDetalleEntregas();
+    }).catch(err => console.warn('No se pudieron consultar los tickets del pedido:', err));
 }
 
 function renderDetalleEntregas() {
@@ -13685,7 +13699,11 @@ function renderDetalleEntregas() {
     let htmlItems = '';
 
     // Buscar todos los tickets de esta orden para desglosarlos
-    const ticketsDeLaOrden = dbDespachos.filter(t => t.orderId === o.id);
+    // Tickets del pedido: los consultados a la nube + los que están en memoria (sin repetir)
+    const mapaTickets = new Map();
+    (ticketsPedidoNube[o.id] || []).forEach(t => mapaTickets.set(t.idTicket, t));
+    dbDespachos.filter(t => t.orderId === o.id).forEach(t => mapaTickets.set(t.idTicket, t));
+    const ticketsDeLaOrden = [...mapaTickets.values()];
 
     o.items.forEach(it => {
         const pedido = it.qty;
@@ -13740,7 +13758,11 @@ function renderDetalleEntregas() {
 function imprimirReporteEntregas() {
     if (!ordenReporteActiva) return;
     const o = ordenReporteActiva;
-    const ticketsDeLaOrden = dbDespachos.filter(t => t.orderId === o.id);
+    // Tickets del pedido: los consultados a la nube + los que están en memoria (sin repetir)
+    const mapaTickets = new Map();
+    (ticketsPedidoNube[o.id] || []).forEach(t => mapaTickets.set(t.idTicket, t));
+    dbDespachos.filter(t => t.orderId === o.id).forEach(t => mapaTickets.set(t.idTicket, t));
+    const ticketsDeLaOrden = [...mapaTickets.values()];
 
     let itemsRows = '';
     o.items.forEach(it => {
@@ -15185,7 +15207,12 @@ function renderBonosRRHH() {
         return;
     }
 
-   tbodyHist.innerHTML = dbBonos.map(b => {
+   // Historial: meses visibles + todos los bonos PENDIENTES de pago
+   const desdeMesBonos = claveMesHaceN(mesesVisiblesBonos - 1);
+   const bonosVisibles = dbBonos.filter(b => claveMesTimestamp(b.id) >= desdeMesBonos || b.estado === 'PENDIENTE');
+   const filaMasBonos = filaCargarMesAnteriorLista(dbBonos.map(b => claveMesTimestamp(b.id)), mesesVisiblesBonos, 'mesesVisiblesBonos++; renderBonosRRHH();', 4);
+   if (bonosVisibles.length === 0) { tbodyHist.innerHTML = `<tr><td colspan="4" class="p-6 text-center text-slate-400 font-bold italic">No hay liquidaciones de bonos en este período.</td></tr>` + filaMasBonos; if(window.lucide) lucide.createIcons(); return; }
+   tbodyHist.innerHTML = bonosVisibles.map(b => {
         const colorEstado = b.estado === 'PAGADO' ? 'bg-green-100 text-green-700 border-green-200' : 'bg-orange-100 text-orange-700 border-orange-200';
         const iconoEstado = b.estado === 'PAGADO' ? 'check-circle' : 'clock';
         
@@ -15208,7 +15235,7 @@ function renderBonosRRHH() {
             <td class="p-4 text-center"><span class="px-2 py-1 rounded text-[9px] font-black uppercase border ${colorEstado}"><i data-lucide="${iconoEstado}" class="w-3 h-3 inline mr-1 -mt-0.5"></i> ${b.estado}</span></td>
             <td class="p-4 text-center space-y-1">${btnAccion}${btnEliminar}</td>
         </tr>`;
-    }).join('');
+    }).join('') + filaMasBonos;
     if(window.lucide) lucide.createIcons();
 }
 
