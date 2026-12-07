@@ -4052,7 +4052,7 @@ function iniciarRadar(userEmail) {
                     document.getElementById('main-app').classList.remove('hidden');
                     document.getElementById('display-user-name').innerText = localUser.name; 
                     document.getElementById('display-user-role').innerText = localUser.role; 
-                    document.getElementById('cot-interno').innerHTML = dbIntSellers.filter(u => u.role === 'ADMIN' || u.role === 'VENDEDOR').map(u => `<option value="${u.name}">${u.name}</option>`).join('');
+                    document.getElementById('cot-interno').innerHTML = dbIntSellers.filter(u => u.role === 'ADMIN' || u.role === 'VENDEDOR').map(u => `<option value="${esc(u.name)}">${esc(u.name)}</option>`).join('');
                     document.getElementById('cot-interno').value = localUser.name; 
                     
                     aplicarPermisosVisuales(localUser.role);
@@ -4452,11 +4452,11 @@ function iniciarAsistente() {
             const astRadar = document.getElementById('ast-radar');
             astLlamadas.innerHTML = llamadas.length === 0 ? '<p class="text-xs text-slate-400 italic">No hay llamadas agendadas para hoy.</p>' : llamadas.map(q => `
                 <div class="bg-orange-50 border border-orange-100 p-4 rounded-xl flex justify-between items-center shadow-sm">
-                    <div><p class="font-black text-slate-800 text-sm">${q.client} <span class="text-[9px] bg-white border border-orange-200 text-orange-600 px-1.5 py-0.5 rounded ml-1 tracking-widest">${q.id}</span></p><p class="text-xs font-bold text-slate-500 mt-1"><i data-lucide="phone" class="w-3 h-3 inline mr-1 text-orange-400"></i> Cel: <span class="font-black">${q.phone || 'N/A'}</span></p></div>
+                    <div><p class="font-black text-slate-800 text-sm">${esc(q.client)} <span class="text-[9px] bg-white border border-orange-200 text-orange-600 px-1.5 py-0.5 rounded ml-1 tracking-widest">${q.id}</span></p><p class="text-xs font-bold text-slate-500 mt-1"><i data-lucide="phone" class="w-3 h-3 inline mr-1 text-orange-400"></i> Cel: <span class="font-black">${esc(q.phone || 'N/A')}</span></p></div>
                 </div>`).join('');
             astRadar.innerHTML = radar.length === 0 ? '<p class="text-xs text-slate-400 italic">No hay clientes para reactivar hoy.</p>' : radar.map(o => `
                 <div class="bg-blue-50 border border-blue-100 p-4 rounded-xl flex justify-between items-center shadow-sm">
-                    <div><p class="font-black text-slate-800 text-sm">${o.client}</p><p class="text-xs font-bold text-slate-500 mt-1"><i data-lucide="history" class="w-3 h-3 inline mr-1 text-blue-400"></i> Última compra: Pedido ${o.id}</p></div>
+                    <div><p class="font-black text-slate-800 text-sm">${esc(o.client)}</p><p class="text-xs font-bold text-slate-500 mt-1"><i data-lucide="history" class="w-3 h-3 inline mr-1 text-blue-400"></i> Última compra: Pedido ${o.id}</p></div>
                 </div>`).join('');
             
             document.getElementById('assistant-modal').classList.remove('hidden');
@@ -4559,7 +4559,7 @@ function logout() {
 
             // Llenar el selector con los vendedores reales de la empresa
             const selVend = document.getElementById('edit-cli-vendedor');
-            selVend.innerHTML = '<option value="">-- Sin Asignar --</option>' + dbIntSellers.filter(u => u.role === 'ADMIN' || u.role === 'VENDEDOR').map(u => `<option value="${u.name}">${u.name}</option>`).join('');
+            selVend.innerHTML = '<option value="">-- Sin Asignar --</option>' + dbIntSellers.filter(u => u.role === 'ADMIN' || u.role === 'VENDEDOR').map(u => `<option value="${esc(u.name)}">${esc(u.name)}</option>`).join('');
             selVend.value = c.propietario || '';
 	    document.getElementById('edit-cli-tipo-precio').value = c.tipoPrecio || 'REGULAR';
 
@@ -4592,7 +4592,7 @@ function logout() {
             
             // Llenamos el selector de vendedores
             const selVend = document.getElementById('new-cli-vendedor');
-            selVend.innerHTML = '<option value="">-- Sin Asignar --</option>' + dbIntSellers.filter(u => u.role === 'ADMIN' || u.role === 'VENDEDOR').map(u => `<option value="${u.name}">${u.name}</option>`).join('');
+            selVend.innerHTML = '<option value="">-- Sin Asignar --</option>' + dbIntSellers.filter(u => u.role === 'ADMIN' || u.role === 'VENDEDOR').map(u => `<option value="${esc(u.name)}">${esc(u.name)}</option>`).join('');
             
             // Asignamos al vendedor actual por defecto si aplica
             if (currentUser && currentUser.role === 'VENDEDOR') {
@@ -6796,7 +6796,7 @@ function renderDashboard() {
     } else {
         dashMotivos.innerHTML = Object.keys(motivos).sort((a,b) => motivos[b]-motivos[a]).map(m => `
             <div class="flex justify-between items-center bg-slate-50 p-3 rounded-xl border border-slate-100">
-                <span class="font-bold text-slate-700 text-xs">${m}</span>
+                <span class="font-bold text-slate-700 text-xs">${esc(m)}</span>
                 <span class="font-black text-red-500">${motivos[m]}</span>
             </div>
         `).join('');
@@ -6823,7 +6823,7 @@ function renderDashboard() {
             const eff = total > 0 ? ((vends[v].g / total) * 100).toFixed(1) : 0;
             return `
             <tr class="border-b border-slate-50 hover:bg-slate-50">
-                <td class="p-3 font-black text-slate-700">${v}</td>
+                <td class="p-3 font-black text-slate-700">${esc(v)}</td>
                 <td class="p-3 text-center font-black text-green-600">${vends[v].g}</td>
                 <td class="p-3 text-center font-black text-red-500">${vends[v].p}</td>
                 <td class="p-3 text-right font-black text-indigo-600">${eff}%</td>
@@ -8866,12 +8866,12 @@ function renderPreciosBase() {
         const formatP = (val) => `Bs ${(val * mult).toFixed(2)}`;
         return `
         <tr class="hover:bg-slate-50 transition-colors border-b border-slate-100">
-            <td class="p-4 pl-6 font-black text-slate-800">${p.familia}</td>
+            <td class="p-4 pl-6 font-black text-slate-800">${esc(p.familia)}</td>
             <td class="p-4 font-bold text-slate-500">${p.dens}</td>
             <td class="p-4 text-center leading-tight"><span class="text-blue-600 font-black block text-sm">${formatP(p.pCF1)}</span><span class="text-orange-500 font-bold text-[10px]">${formatP(p.pSF1)}</span></td>
             <td class="p-4 text-center leading-tight"><span class="text-yellow-600 font-black block text-sm">${formatP(p.pCF2)}</span><span class="text-orange-500 font-bold text-[10px]">${formatP(p.pSF2)}</span></td>
             <td class="p-4 text-center leading-tight"><span class="text-green-600 font-black block text-sm">${formatP(p.pCF3)}</span><span class="text-orange-500 font-bold text-[10px]">${formatP(p.pSF3)}</span></td>
-            <td class="p-4 text-center leading-tight"><span class="block text-[9px] font-black text-slate-500 uppercase">${p.fechaReg || '---'}</span><span class="block text-[8px] font-bold text-slate-400 uppercase">${p.operador || 'Sistema'}</span></td>
+            <td class="p-4 text-center leading-tight"><span class="block text-[9px] font-black text-slate-500 uppercase">${p.fechaReg || '---'}</span><span class="block text-[8px] font-bold text-slate-400 uppercase">${esc(p.operador || 'Sistema')}</span></td>
             <td class="p-4 text-center">
                 <button onclick="deletePrecioBase(${p.id})" class="text-red-400 hover:text-red-600 p-2 bg-white border border-red-100 rounded-lg shadow-sm transition-colors"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
             </td>
@@ -10160,7 +10160,7 @@ function renderAnticiposRRHH() {
     const selectEmp = document.getElementById('anticipo-empleado');
     if(selectEmp && (!selectEmp.options.length || selectEmp.options.length === 1)) {
         selectEmp.innerHTML = `<option value="">-- Seleccionar Empleado --</option>` + 
-            dbDirectorioRRHH.filter(e => e.estado !== 'BAJA').map(e => `<option value="${e.id}">${e.nombre}</option>`).join('');
+            dbDirectorioRRHH.filter(e => e.estado !== 'BAJA').map(e => `<option value="${e.id}">${esc(e.nombre)}</option>`).join('');
     }
 
     const tbody = document.getElementById('rrhh-anticipos-body');
@@ -10201,8 +10201,8 @@ function renderAnticiposRRHH() {
         return `
         <tr class="hover:bg-slate-50 border-b border-slate-100 transition-colors">
             <td class="p-3 font-bold text-slate-500">${a.fecha}</td>
-            <td class="p-3 font-black text-slate-800">${a.empleadoNombre}</td>
-            <td class="p-3 font-bold text-slate-600 text-[10px] truncate max-w-[150px]" title="${a.motivo}">${a.motivo}</td>
+            <td class="p-3 font-black text-slate-800">${esc(a.empleadoNombre)}</td>
+            <td class="p-3 font-bold text-slate-600 text-[10px] truncate max-w-[150px]" title="${esc(a.motivo)}">${esc(a.motivo)}</td>
             <td class="p-3 text-right font-black text-orange-600">Bs ${a.monto.toFixed(2)}</td>
             <td class="p-3 text-center flex justify-center items-center gap-2">
                 ${badge} ${btnAccion}
@@ -10765,7 +10765,7 @@ function editQuote(id) {
     if (selExt) {
         const valExt = (q.vendedorExterno && q.vendedorExterno !== 'NINGUNO') ? q.vendedorExterno : '';
         if (valExt && !Array.from(selExt.options).some(opt => opt.value === valExt)) {
-            selExt.innerHTML += `<option value="${valExt}">${valExt}</option>`;
+            selExt.innerHTML += `<option value="${esc(valExt)}">${esc(valExt)}</option>`;
         }
         selExt.value = valExt;
     }
@@ -10773,7 +10773,7 @@ function editQuote(id) {
     const selInt = document.getElementById('cot-interno');
     if (selInt && q.vendedorInterno) {
         if (!Array.from(selInt.options).some(opt => opt.value === q.vendedorInterno)) {
-            selInt.innerHTML += `<option value="${q.vendedorInterno}">${q.vendedorInterno}</option>`;
+            selInt.innerHTML += `<option value="${esc(q.vendedorInterno)}">${esc(q.vendedorInterno)}</option>`;
         }
         selInt.value = q.vendedorInterno;
     }
@@ -11721,14 +11721,14 @@ function renderCajaGeneral() {
         
         let badgeCuenta = '';
         if (cajaCuentaFiltro === 'ALL' && m.esTraspaso) {
-            if (m.tipo === 'EGRESO') badgeCuenta = `<span class="bg-slate-100 text-slate-600 border border-slate-300 px-2 py-1 rounded-lg text-[9px] font-black uppercase shadow-sm">🔄 De ${m.cuenta} ➔ A ${m.otraCuenta}</span>`;
-            else badgeCuenta = `<span class="bg-slate-100 text-slate-600 border border-slate-300 px-2 py-1 rounded-lg text-[9px] font-black uppercase shadow-sm">🔄 De ${m.otraCuenta} ➔ A ${m.cuenta}</span>`;
+            if (m.tipo === 'EGRESO') badgeCuenta = `<span class="bg-slate-100 text-slate-600 border border-slate-300 px-2 py-1 rounded-lg text-[9px] font-black uppercase shadow-sm">🔄 De ${esc(m.cuenta)} ➔ A ${esc(m.otraCuenta)}</span>`;
+            else badgeCuenta = `<span class="bg-slate-100 text-slate-600 border border-slate-300 px-2 py-1 rounded-lg text-[9px] font-black uppercase shadow-sm">🔄 De ${esc(m.otraCuenta)} ➔ A ${esc(m.cuenta)}</span>`;
         } else {
             let colorBadge = m.cuenta.includes('BNB') ? 'bg-blue-100 text-blue-700' : 
                              m.cuenta.includes('UNION') ? 'bg-green-100 text-green-700' :
                              m.cuenta.includes('BISA') ? 'bg-indigo-100 text-indigo-700' :
                              m.cuenta.includes('MERCANTIL') ? 'bg-purple-100 text-purple-700' : 'bg-emerald-100 text-emerald-800';
-            badgeCuenta = `<span class="${colorBadge} px-2 py-1 rounded-lg text-[9px] font-black uppercase border shadow-sm">${m.cuenta}</span>`;
+            badgeCuenta = `<span class="${colorBadge} px-2 py-1 rounded-lg text-[9px] font-black uppercase border shadow-sm">${esc(m.cuenta)}</span>`;
         }
 
         const btnEliminar = (m.orden === '-' && m.rawId) ? `<button onclick="deleteMovimientoCaja(${m.rawId})" title="Eliminar Movimiento" class="text-red-400 hover:text-red-600 bg-red-50 p-1.5 rounded-lg border border-red-100 transition-colors shadow-sm"><i data-lucide="trash-2" class="w-4 h-4"></i></button>` : '';
@@ -11736,10 +11736,10 @@ function renderCajaGeneral() {
         html += `
         <tr class="hover:bg-green-200 transition-colors border-b border-green-200/50 text-xs ${rowBg}">
             <td class="p-4 font-bold text-slate-500 md:sticky md:left-0 ${rowBg} z-10 whitespace-nowrap">${m.displayDate}</td>
-            <td class="p-4 font-black text-slate-800 whitespace-nowrap">${m.orden}</td>
+            <td class="p-4 font-black text-slate-800 whitespace-nowrap">${esc(m.orden)}</td>
             <td class="p-4 whitespace-normal min-w-[250px] leading-tight">
-                <span class="font-bold text-slate-800 block">${m.desc}</span>
-                ${m.categoria ? `<span class="inline-block mt-1 bg-slate-200 text-slate-600 px-1.5 py-0.5 rounded text-[8px] font-black uppercase tracking-widest">${m.categoria}</span>` : ''}
+                <span class="font-bold text-slate-800 block">${esc(m.desc)}</span>
+                ${m.categoria ? `<span class="inline-block mt-1 bg-slate-200 text-slate-600 px-1.5 py-0.5 rounded text-[8px] font-black uppercase tracking-widest">${esc(m.categoria)}</span>` : ''}
             </td>
             <td class="p-4 text-center whitespace-nowrap">${badgeCuenta}</td>
             <td class="p-4 text-right bg-blue-50/30">${ingresoTxt}</td>
@@ -13277,7 +13277,7 @@ async function generarResumenBloquesNube() {
             if (saldoInicial === 0 && r.prodPeriodo === 0 && r.salPeriodo === 0 && saldoFinal === 0) return;
             htmlResumen += `
             <tr class="hover:bg-slate-800 transition-colors">
-                <td class="p-3 font-black text-slate-200 border-r border-slate-700/50">Bloque <span class="text-blue-400">${clave}</span></td>
+                <td class="p-3 font-black text-slate-200 border-r border-slate-700/50">Bloque <span class="text-blue-400">${esc(clave)}</span></td>
                 <td class="p-3 text-center font-bold text-slate-400 border-r border-slate-700/50">${saldoInicial}</td>
                 <td class="p-3 text-center font-black text-green-400 border-r border-slate-700/50">+ ${r.prodPeriodo}</td>
                 <td class="p-3 text-center font-black text-red-400 border-r border-slate-700/50">- ${r.salPeriodo}</td>
@@ -14998,7 +14998,7 @@ function abrirFichaEmpleado(id) {
             const color = m.gravedad === 'GRAVE' ? 'text-red-700 bg-red-100 border-red-200' : (m.gravedad === 'MEDIA' ? 'text-orange-700 bg-orange-100 border-orange-200' : 'text-slate-700 bg-slate-100 border-slate-200');
             return `<li class="p-3 rounded-lg border ${color} shadow-sm">
                 <div class="flex justify-between items-start mb-1"><span class="text-[10px] font-black uppercase tracking-widest">${m.gravedad}</span><span class="text-[9px] font-bold opacity-70">${m.fecha}</span></div>
-                <p class="text-xs font-bold leading-tight">${m.motivo}</p>
+                <p class="text-xs font-bold leading-tight">${esc(m.motivo)}</p>
             </li>`;
         }).join('');
     }
@@ -15064,12 +15064,12 @@ function imprimirExpedientePDF() {
     const saldo = calculo.ganados - diasUsados;
 
     const memosEmp = dbMemorandums.filter(m => String(m.idEmp) === String(emp.id));
-    let memosHTML = memosEmp.map(m => `<tr><td style="padding:8px; border-bottom:1px solid #ccc;">${m.fecha}</td><td style="padding:8px; border-bottom:1px solid #ccc; font-weight:bold;">${m.gravedad}</td><td style="padding:8px; border-bottom:1px solid #ccc;">${m.motivo}</td></tr>`).join('');
+    let memosHTML = memosEmp.map(m => `<tr><td style="padding:8px; border-bottom:1px solid #ccc;">${m.fecha}</td><td style="padding:8px; border-bottom:1px solid #ccc; font-weight:bold;">${m.gravedad}</td><td style="padding:8px; border-bottom:1px solid #ccc;">${esc(m.motivo)}</td></tr>`).join('');
     if(memosHTML === '') memosHTML = `<tr><td colspan="3" style="padding:15px; text-align:center; font-style:italic;">No registra infracciones.</td></tr>`;
 
     const html = `
     <!DOCTYPE html>
-    <html><head><title>Expediente - ${emp.nombre}</title>
+    <html><head><title>Expediente - ${esc(emp.nombre)}</title>
     <style>
         body { font-family: Arial, sans-serif; font-size: 12px; color: #333; max-width: 800px; margin: 0 auto; padding: 20px; }
         .header { border-bottom: 2px solid #2563eb; padding-bottom: 10px; margin-bottom: 20px; display: flex; justify-content: space-between; }
@@ -15081,7 +15081,7 @@ function imprimirExpedientePDF() {
     </head><body>
         <div class="header">
             <div><h1 style="margin:0; color:#2563eb; font-size: 24px;">PLASTENSA</h1><p style="margin:0; font-weight:bold; font-size:10px;">EXPEDIENTE ÚNICO DE PERSONAL</p></div>
-            <div style="text-align:right;"><h2 style="margin:0; font-size:16px;">${emp.nombre}</h2><p style="margin:0;">CI: ${emp.ci || 'S/R'} | Área: ${emp.area}</p></div>
+            <div style="text-align:right;"><h2 style="margin:0; font-size:16px;">${esc(emp.nombre)}</h2><p style="margin:0;">CI: ${esc(emp.ci || 'S/R')} | Área: ${esc(emp.area)}</p></div>
         </div>
         
         <div class="box">
@@ -15160,7 +15160,7 @@ function renderCalendarioRRHH() {
         let pillHtml = '';
         
         if (feriado) {
-            pillHtml += `<div class="bg-red-500 text-white text-[9px] font-black uppercase px-2 py-1 mx-1 mt-1 rounded shadow-sm truncate" title="${feriado.descripcion}">${feriado.descripcion}</div>`;
+            pillHtml += `<div class="bg-red-500 text-white text-[9px] font-black uppercase px-2 py-1 mx-1 mt-1 rounded shadow-sm truncate" title="${esc(feriado.descripcion)}">${esc(feriado.descripcion)}</div>`;
         }
         
         vacacionistas.forEach(v => {
@@ -15181,9 +15181,9 @@ function renderCalendarioRRHH() {
                 if (esFin || esDomingo) marginClass += ' mr-1';
 
                 // Solo escribir el nombre al inicio de la cinta (para que no se repita en cada cuadrito y se vea profesional)
-                let mostrarNombre = esInicio || esLunes ? `<i data-lucide="palmtree" class="w-2.5 h-2.5 inline mr-1 -mt-0.5"></i>${emp.nombre.split(' ')[0]}` : '&nbsp;';
+                let mostrarNombre = esInicio || esLunes ? `<i data-lucide="palmtree" class="w-2.5 h-2.5 inline mr-1 -mt-0.5"></i>${esc(emp.nombre.split(' ')[0])}` : '&nbsp;';
 
-                pillHtml += `<div class="bg-indigo-500 text-white text-[10px] font-black uppercase px-2 py-0.5 mt-0.5 truncate ${roundedClass} ${marginClass} shadow-sm" title="Vacaciones: ${emp.nombre}">${mostrarNombre}</div>`;
+                pillHtml += `<div class="bg-indigo-500 text-white text-[10px] font-black uppercase px-2 py-0.5 mt-0.5 truncate ${roundedClass} ${marginClass} shadow-sm" title="Vacaciones: ${esc(emp.nombre)}">${mostrarNombre}</div>`;
             }
         });
 
@@ -15398,24 +15398,24 @@ function renderDirectorioRRHH() {
                     badgeContrato = `<span class="text-[9px] font-black text-red-600 bg-red-100 px-2 py-0.5 rounded uppercase mt-1 inline-block border border-red-200 animate-pulse">Vence en ${diffDays} días</span>`;
                     filaAlertaClass = 'bg-red-50/30';
                     contratosPorVencer++;
-                    alertasHTML += `<div class="bg-red-100 border-l-4 border-red-500 p-3 rounded-lg flex justify-between items-center shadow-sm"><p class="text-xs font-black text-red-700 uppercase">⚠️ Contrato de ${e.nombre} vence el ${e.finContrato} (${diffDays} días)</p></div>`;
+                    alertasHTML += `<div class="bg-red-100 border-l-4 border-red-500 p-3 rounded-lg flex justify-between items-center shadow-sm"><p class="text-xs font-black text-red-700 uppercase">⚠️ Contrato de ${esc(e.nombre)} vence el ${e.finContrato} (${diffDays} días)</p></div>`;
                 } else if (diffDays < 0) {
                     badgeContrato = `<span class="text-[9px] font-black text-red-600 bg-red-100 px-2 py-0.5 rounded uppercase mt-1 inline-block border border-red-200">VENCIDO</span>`;
                 } else {
-                    badgeContrato = `<span class="text-[9px] font-bold text-orange-600 bg-orange-50 px-2 py-0.5 rounded uppercase mt-1 inline-block">${e.contrato}</span>`;
+                    badgeContrato = `<span class="text-[9px] font-bold text-orange-600 bg-orange-50 px-2 py-0.5 rounded uppercase mt-1 inline-block">${esc(e.contrato)}</span>`;
                 }
             }
         }
 
         return `
         <tr class="hover:bg-indigo-50/30 transition-colors border-b border-slate-100 ${filaAlertaClass}">
-            <td class="p-4 font-black text-indigo-600 text-sm">#${e.idZk}</td>
+            <td class="p-4 font-black text-indigo-600 text-sm">#${esc(e.idZk)}</td>
             <td class="p-4 font-bold text-slate-700">
-                <span class="block">${e.nombre}</span>
-                ${e.banco ? `<span class="text-[9px] text-slate-400 uppercase tracking-widest block mt-1"><i data-lucide="building" class="w-3 h-3 inline mr-1"></i>${e.banco}</span>` : ''}
+                <span class="block">${esc(e.nombre)}</span>
+                ${e.banco ? `<span class="text-[9px] text-slate-400 uppercase tracking-widest block mt-1"><i data-lucide="building" class="w-3 h-3 inline mr-1"></i>${esc(e.banco)}</span>` : ''}
                 ${badgeContrato}
             </td>
-            <td class="p-4"><span class="bg-slate-100 text-slate-600 px-2 py-1 rounded text-[10px] font-black uppercase tracking-widest shadow-sm border border-slate-200">${e.area}</span></td>
+            <td class="p-4"><span class="bg-slate-100 text-slate-600 px-2 py-1 rounded text-[10px] font-black uppercase tracking-widest shadow-sm border border-slate-200">${esc(e.area)}</span></td>
             <td class="p-4 text-right font-black text-blue-600">Bs ${e.salario.toFixed(2)}</td>
             <td class="p-4 text-right font-black text-orange-600">${e.bono > 0 ? `Bs ${e.bono.toFixed(2)}` : '-'}</td>
             <td class="p-4 text-center">
@@ -15619,7 +15619,7 @@ function leerArchivoZKTeco(event) {
         // Llenar selector para auditar
         const selFiltro = document.getElementById('zk-filtro-empleado');
         selFiltro.innerHTML = `<option value="ALL">📋 Mostrar Todo el Personal (Consolidado)</option>` + 
-                              Object.keys(tempAsistenciaZK).map(empId => `<option value="${empId}">${tempAsistenciaZK[empId].nombre}</option>`).join('');
+                              Object.keys(tempAsistenciaZK).map(empId => `<option value="${empId}">${esc(tempAsistenciaZK[empId].nombre)}</option>`).join('');
         
         renderTablaAuditoriaZk();
         event.target.value = ''; // Limpiar input file
@@ -15694,11 +15694,11 @@ function renderTablaAuditoriaZk() {
             html += `
             <tr class="${colorFila} border-b border-slate-100 transition-colors">
                 <td class="p-3 font-bold text-slate-500">${m.fecha}</td>
-                <td class="p-3 font-black text-slate-800">${data.nombre}</td>
+                <td class="p-3 font-black text-slate-800">${esc(data.nombre)}</td>
                 <td class="p-3 text-center font-bold text-slate-700">${m.entrada || '-'}</td>
                 <td class="p-3 text-center font-bold text-slate-700">${m.salida || '-'}</td>
                 <td class="p-3 text-center font-black ${m.atrasoMin > 0 ? 'text-red-500 bg-red-50/50' : 'text-slate-300'}">${m.atrasoMin > 0 ? m.atrasoMin : '-'}</td>
-                <td class="p-3 text-left">${statusBadge} ${m.obs ? `<span class="text-[9px] font-bold text-slate-400 ml-2">${m.obs}</span>` : ''} ${selectorAccion}</td>
+                <td class="p-3 text-left">${statusBadge} ${m.obs ? `<span class="text-[9px] font-bold text-slate-400 ml-2">${esc(m.obs)}</span>` : ''} ${selectorAccion}</td>
             </tr>`;
         });
     };
@@ -15721,7 +15721,7 @@ function justificarFaltaZK(empId, idxMarca, accion) {
     if (accion === 'MODIFICAR_MANUAL') {
         document.getElementById('zk-manual-emp').value = empId;
         document.getElementById('zk-manual-idx').value = idxMarca;
-        document.getElementById('zk-manual-info').innerHTML = `Empleado: <b>${tempAsistenciaZK[empId].nombre}</b><br>Fecha: <b>${marca.fecha}</b>`;
+        document.getElementById('zk-manual-info').innerHTML = `Empleado: <b>${esc(tempAsistenciaZK[empId].nombre)}</b><br>Fecha: <b>${marca.fecha}</b>`;
         document.getElementById('zk-manual-entrada').value = marca.entrada || '08:00:00';
         document.getElementById('zk-manual-salida').value = marca.salida || '18:00:00';
         document.getElementById('modal-zk-manual').classList.remove('hidden');
@@ -16194,7 +16194,7 @@ function renderPlanillaGeneral() {
 
         htmlPlanilla += `
         <tr class="hover:bg-green-50/30 transition-colors border-b border-slate-100">
-            <td class="p-4 font-black text-slate-800 text-xs">${emp.nombre}<span class="block text-[9px] text-slate-400 uppercase tracking-widest mt-1">${emp.area}</span></td>
+            <td class="p-4 font-black text-slate-800 text-xs">${esc(emp.nombre)}<span class="block text-[9px] text-slate-400 uppercase tracking-widest mt-1">${esc(emp.area)}</span></td>
             <td class="p-4 text-right font-black text-blue-600">Bs ${haberBasico.toFixed(2)}</td>
             <td class="p-4 text-center font-bold ${penalizacionAtraso > 0 ? 'text-orange-500' : 'text-slate-300'}">${htmlAtraso}</td>
             <td class="p-4 text-center font-bold ${penalizacionFalta > 0 ? 'text-red-500' : 'text-slate-300'}">${htmlFalta}</td>
@@ -16259,7 +16259,7 @@ function imprimirBoletaSueldo(idEmp, mes, basico, atrasos, faltas, anticipos, da
         <div class="boleta">
             <h1>PLASTENSA - BOLETA DE PAGO</h1>
             <div class="detalle">
-                <div><span>EMPLEADO: </span><span>${emp.nombre}</span><br><span>ÁREA: </span><span>${emp.area}</span><br><span>CONTRATO: </span><span>${emp.contrato || 'INDEFINIDO'}</span></div>
+                <div><span>EMPLEADO: </span><span>${esc(emp.nombre)}</span><br><span>ÁREA: </span><span>${esc(emp.area)}</span><br><span>CONTRATO: </span><span>${emp.contrato || 'INDEFINIDO'}</span></div>
                 <div style="text-align: right;"><span>MES/AÑO: </span><span>${mes}</span><br><span>ID ZK: </span><span>${emp.idZk}</span></div>
             </div>
             <table>
@@ -16412,10 +16412,10 @@ function calcularGeneracionBono() {
         return `
         <tr id="row-bono-${idx}" class="hover:bg-orange-50/30 transition-colors border-b border-slate-50">
             <td class="p-3">
-                <span class="font-black text-slate-800 block">${e.nombre}</span>
-                <span class="text-[9px] font-bold text-slate-400 uppercase">${e.area}</span>
+                <span class="font-black text-slate-800 block">${esc(e.nombre)}</span>
+                <span class="text-[9px] font-bold text-slate-400 uppercase">${esc(e.area)}</span>
                 <input type="hidden" id="bn-id-${idx}" value="${e.id}">
-                <input type="hidden" id="bn-name-${idx}" value="${e.nombre}">
+                <input type="hidden" id="bn-name-${idx}" value="${esc(e.nombre)}">
                 <input type="hidden" id="bn-rate-${idx}" value="${e.bono}">
             </td>
             <td class="p-3 text-center font-bold text-slate-600">${e.bono} Bs</td>
@@ -16519,7 +16519,7 @@ function verDetalleBono(id) {
 
     document.getElementById('modal-bono-items').innerHTML = b.detalle.map(d => `
         <tr class="hover:bg-slate-50">
-            <td class="p-3 font-black text-slate-800">${d.nombre}<br><span class="text-[9px] font-bold text-slate-400">Tarifa: Bs ${d.rate}</span></td>
+            <td class="p-3 font-black text-slate-800">${esc(d.nombre)}<br><span class="text-[9px] font-bold text-slate-400">Tarifa: Bs ${d.rate}</span></td>
             <td class="p-3 text-center font-bold text-slate-600">${d.days}</td>
             <td class="p-3 text-right font-black text-indigo-600">${d.extra > 0 ? '+'+d.extra : '-'}</td>
             <td class="p-3 text-right font-black text-green-600">Bs ${d.total.toFixed(2)}</td>
@@ -16603,10 +16603,10 @@ function editarLiquidacionBono(id) {
         return `
         <tr id="row-bono-${idx}" class="hover:bg-orange-50/30 transition-colors border-b border-slate-50">
             <td class="p-3">
-                <span class="font-black text-slate-800 block">${d.nombre}</span>
-                <span class="text-[9px] font-bold text-slate-400 uppercase">${emp.area}</span>
+                <span class="font-black text-slate-800 block">${esc(d.nombre)}</span>
+                <span class="text-[9px] font-bold text-slate-400 uppercase">${esc(emp.area)}</span>
                 <input type="hidden" id="bn-id-${idx}" value="${d.idEmp}">
-                <input type="hidden" id="bn-name-${idx}" value="${d.nombre}">
+                <input type="hidden" id="bn-name-${idx}" value="${esc(d.nombre)}">
                 <input type="hidden" id="bn-rate-${idx}" value="${d.rate}">
             </td>
             <td class="p-3 text-center font-bold text-slate-600">${d.rate} Bs</td>
@@ -16641,7 +16641,7 @@ function imprimirPlanillaBonos(id) {
         itemsRows += `
         <tr>
             <td style="padding: 10px; border-bottom: 1px solid #cbd5e1; font-size: 12px; font-weight: bold; text-align: center;">${idx + 1}</td>
-            <td style="padding: 10px; border-bottom: 1px solid #cbd5e1; font-size: 12px; font-weight: bold;">${d.nombre}</td>
+            <td style="padding: 10px; border-bottom: 1px solid #cbd5e1; font-size: 12px; font-weight: bold;">${esc(d.nombre)}</td>
             <td style="padding: 10px; border-bottom: 1px solid #cbd5e1; font-size: 12px; text-align: center;">${d.days}</td>
             <td style="padding: 10px; border-bottom: 1px solid #cbd5e1; font-size: 12px; text-align: right; color: #059669; font-weight: bold;">Bs ${d.total.toFixed(2)}</td>
             <td style="padding: 10px; border-bottom: 1px solid #cbd5e1; border-left: 1px dashed #cbd5e1; width: 180px;"></td>
@@ -16736,7 +16736,7 @@ function imprimirVoucherBono(idBono, idEmp) {
         <div class="boleta">
             <h1>RECIBO DE INCENTIVO A LA PRODUCCIÓN</h1>
             <div class="detalle">
-                <div><span>EMPLEADO: </span><span>${d.nombre}</span></div>
+                <div><span>EMPLEADO: </span><span>${esc(d.nombre)}</span></div>
                 <div style="text-align: right;"><span>PERIODO: </span><span>${b.mes}</span></div>
             </div>
             <table>
@@ -17120,24 +17120,24 @@ function renderFacturasAdmin() {
         let btnVerPdf = '';
         if (esAnulada) {
             // Si está anulada, llamamos a nuestra función clonadora nativa
-            btnVerPdf = `<button onclick="imprimirFacturaAnuladaLocal('${f.orderId}')" class="bg-red-50 hover:bg-red-100 text-red-700 px-3 py-2 rounded-lg text-[9px] font-black uppercase shadow-sm transition-colors border border-red-200 flex items-center gap-1" title="Ver PDF Anulado"><i data-lucide="file-x" class="w-3 h-3"></i> PDF ANULADO</button>`;
+            btnVerPdf = `<button onclick="imprimirFacturaAnuladaLocal('${escJs(f.orderId)}')" class="bg-red-50 hover:bg-red-100 text-red-700 px-3 py-2 rounded-lg text-[9px] font-black uppercase shadow-sm transition-colors border border-red-200 flex items-center gap-1" title="Ver PDF Anulado"><i data-lucide="file-x" class="w-3 h-3"></i> PDF ANULADO</button>`;
         } else if (f.linkPdf) {
             // Si es válida, usamos el enlace de Systems Bolivia
-            btnVerPdf = `<a href="${f.linkPdf}" target="_blank" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-2 rounded-lg text-[9px] font-black uppercase shadow-sm transition-colors border border-slate-300 flex items-center gap-1" title="Ver PDF A4"><i data-lucide="file-text" class="w-3 h-3"></i> PDF</a>`;
+            btnVerPdf = `<a href="${esc(f.linkPdf)}" target="_blank" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-2 rounded-lg text-[9px] font-black uppercase shadow-sm transition-colors border border-slate-300 flex items-center gap-1" title="Ver PDF A4"><i data-lucide="file-text" class="w-3 h-3"></i> PDF</a>`;
         }
 
-        const btnVerRollo = f.linkRollo ? `<a href="${f.linkRollo}" target="_blank" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-2 rounded-lg text-[9px] font-black uppercase shadow-sm transition-colors border border-slate-300 flex items-center gap-1" title="Ver Ticket Rollo"><i data-lucide="receipt" class="w-3 h-3"></i> TICKET</a>` : '';
+        const btnVerRollo = f.linkRollo ? `<a href="${esc(f.linkRollo)}" target="_blank" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-2 rounded-lg text-[9px] font-black uppercase shadow-sm transition-colors border border-slate-300 flex items-center gap-1" title="Ver Ticket Rollo"><i data-lucide="receipt" class="w-3 h-3"></i> TICKET</a>` : '';
 
         return `
         <tr class="hover:bg-purple-50/30 transition-colors border-b border-slate-100">
-            <td class="p-5 font-black text-slate-800 text-lg">#${f.numeroFactura}</td>
+            <td class="p-5 font-black text-slate-800 text-lg">#${esc(f.numeroFactura)}</td>
             <td class="p-5 font-bold text-slate-500">
                 <span class="block">${f.fechaEmision}</span>
-                <span class="text-[9px] text-slate-400 uppercase tracking-widest mt-1 block">Pedido: ${f.orderId}</span>
+                <span class="text-[9px] text-slate-400 uppercase tracking-widest mt-1 block">Pedido: ${esc(f.orderId)}</span>
             </td>
-            <td class="p-5 font-bold text-slate-600">${f.nit}</td>
+            <td class="p-5 font-bold text-slate-600">${esc(f.nit)}</td>
             <td class="p-5 font-black text-slate-700">
-                <span class="block">${f.razonSocial}</span>
+                <span class="block">${esc(f.razonSocial)}</span>
                 ${esAnulada ? `<span class="text-[9px] text-red-500 font-bold uppercase block mt-1">Anulada el: ${f.fechaAnulacion || 'N/A'}</span>` : ''}
             </td>
             <td class="p-5 text-right font-black text-slate-800">Bs ${(Number(f.montoTotal)||0).toFixed(2)}</td>
@@ -17335,7 +17335,7 @@ function reabrirMesZKTeco() {
     
     const selFiltro = document.getElementById('zk-filtro-empleado');
     selFiltro.innerHTML = `<option value="ALL">📋 Mostrar Todo el Personal (Consolidado)</option>` + 
-                          Object.keys(tempAsistenciaZK).map(empId => `<option value="${empId}">${tempAsistenciaZK[empId].nombre}</option>`).join('');
+                          Object.keys(tempAsistenciaZK).map(empId => `<option value="${empId}">${esc(tempAsistenciaZK[empId].nombre)}</option>`).join('');
     
     renderTablaAuditoriaZk();
     showToast("Mes reabierto. Edita las asistencias y haz clic en Aprobar para sobreescribir la planilla.");
