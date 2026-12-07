@@ -6971,6 +6971,19 @@ let ticketsPedidoNube = {}; // Tickets de un pedido consultados a la nube (Estad
 // recién cuando el usuario aprieta "Cargar mes anterior", y los robots consultan TODOS los despachos.
 let dbDespachosAntiguos = [];
 let mesesDespachosConsultados = new Set();
+let despachosCompletosDescargados = false; // true cuando ya se bajó la colección completa (incluye tickets antiguos sin estampa de tiempo)
+let mesPrimerTicketConEstampa = null;      // Mes del ticket más antiguo que tiene "timestamp" (se consulta una sola vez)
+async function obtenerTicketDespachoNube(idTicket) { // Busca el ticket en memoria y, si no está, lo pide a la nube
+    const t = buscarTicketDespacho(idTicket);
+    if (t) return t;
+    try {
+        const doc = await db.collection("despachos_tickets").doc(String(idTicket).replace(/\//g, '-')).get();
+        return doc.exists ? doc.data() : null;
+    } catch (err) { // Sin conexión: se omite el ticket, igual que antes
+        console.warn('No se pudo consultar el ticket', idTicket, err);
+        return null;
+    }
+}
 
 function todosLosDespachosCargados() { // Memoria + meses antiguos consultados + búsqueda completa (sin repetir)
     const mapa = new Map();
@@ -6994,6 +7007,21 @@ function primerMesERP() { // Mes del primer pedido registrado
     return claves.length ? claves[0] : claveMesHaceN(0);
 }
 async function asegurarDespachosDesdeMes(claveMes) { // Trae de la nube los meses que no están en memoria
+    if (despachosCompletosDescargados) return; // Ya están todos en memoria
+    // Los tickets más antiguos del ERP pueden no tener "timestamp" y no aparecen en las consultas por fecha.
+    // Al pedir el mes del primer ticket con timestamp (o uno anterior) se descarga la colección completa, una sola vez.
+    if (mesPrimerTicketConEstampa === null) {
+        const snapPrimero = await db.collection("despachos_tickets").orderBy("timestamp", "asc").limit(1).get();
+        mesPrimerTicketConEstampa = snapPrimero.empty ? '' : claveMesTimestamp(snapPrimero.docs[0].data().timestamp);
+    }
+    if (claveMes <= mesPrimerTicketConEstampa) {
+        const todos = await obtenerTodosLosDespachosNube();
+        const sinEstampa = todos.filter(t => !t.timestamp).length;
+        dbDespachosAntiguos = todos;
+        despachosCompletosDescargados = true;
+        console.log(`Despachos: historial completo descargado (${todos.length} tickets, ${sinEstampa} sin timestamp).`);
+        return;
+    }
     if (dbDespachos.length < 1000) return; // Si hay menos de 1.000, todos los despachos ya están en memoria
     const masAntiguoMemoria = Math.min(...dbDespachos.map(t => Number(t.timestamp) || Infinity));
     let [anio, mes] = claveMes.split('-').map(Number);
@@ -11689,13 +11717,13 @@ async function submitMovimientoCaja(e) {
         if (liq) {
             liq.estado = 'PAGADO';
             batch.set(db.collection("liquidaciones").doc(String(liq.id)), liq);
-            liq.viajesIds.forEach(idTicket => {
-                let desp = dbDespachos.find(d => d.idTicket === idTicket);
+            for (const idTicket of liq.viajesIds) { // También viajes antiguos que no están en memoria
+                let desp = await obtenerTicketDespachoNube(idTicket);
                 if (desp) {
                     desp.estadoFlete = 'PAGADO';
                     batch.set(db.collection("despachos_tickets").doc(String(desp.idTicket).replace(/\//g, '-')), desp);
                 }
-            });
+            }
         }
         window.liquidacionEnProceso = null;
     }
@@ -12299,7 +12327,7 @@ async function generarLiquidacion() {
         let viajesDetalle = [];
 
         seleccionados.forEach(idTkt => {
-            let t = dbDespachos.find(d => d.idTicket === idTkt);
+            let t = buscarTicketDespacho(idTkt); // También viajes de meses antiguos cargados
             if(t) {
                 t.estadoFlete = 'EN LIQUIDACIÓN';
                 // Guardar ticket en la caja fuerte
@@ -12371,13 +12399,13 @@ async function eliminarLiquidacion(id) {
 
     try {
         const batch = db.batch();
-        liq.viajesIds.forEach(idTicket => {
-            let t = dbDespachos.find(d => d.idTicket === idTicket);
+        for (const idTicket of liq.viajesIds) { // También viajes antiguos que no están en memoria
+            let t = await obtenerTicketDespachoNube(idTicket);
             if(t) {
                 t.estadoFlete = 'PENDIENTE';
                 batch.set(db.collection("despachos_tickets").doc(String(t.idTicket).replace(/\//g, '-')), t);
             }
-        });
+        }
 
         batch.delete(db.collection("liquidaciones").doc(String(id)));
         await batch.commit();
@@ -12404,7 +12432,7 @@ async function removerViajeDeLiquidacion(liqId, idTicket) {
         liq.viajesIds = liq.viajesIds.filter(id => id !== idTicket);
         liq.total -= montoRestar;
 
-        const t = dbDespachos.find(x => x.idTicket === idTicket);
+        const t = await obtenerTicketDespachoNube(idTicket); // También viajes antiguos
         if (t) {
             t.estadoFlete = 'PENDIENTE';
             batch.set(db.collection("despachos_tickets").doc(String(t.idTicket).replace(/\//g, '-')), t);
