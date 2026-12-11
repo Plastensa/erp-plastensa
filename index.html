@@ -8476,16 +8476,29 @@ function renderInventarioBloques() {
     lucide.createIcons();
 }
 
-function eliminarBloque(id) {
+async function eliminarBloque(id) {
     if(!confirm("⚠️ ¿Estás seguro de ELIMINAR este bloque?\nSolo un Administrador puede hacer esto para corregir errores.")) return;
     
-    const bloqueInfo = dbBloques.find(b => b.id === id);
-    if(bloqueInfo) {
-        const infoCatalogo = dbTiposBloque.find(t => t.tipo === bloqueInfo.tipo);
-        if(infoCatalogo) dbTolva += infoCatalogo.volReal;
+    // Versión 26: se verifica en la nube que el bloque siga EN PLANTA (nunca se elimina un bloque ya cortado)
+    // y se guarda una copia en "bloques_eliminados" con quién y cuándo lo eliminó.
+    const ref = db.collection("bloques_inventario").doc(String(id));
+    let bloqueInfo;
+    try {
+        bloqueInfo = await db.runTransaction(async (tx) => {
+            const d = await tx.get(ref);
+            if (!d.exists) throw { motivo: 'El bloque ya no existe.' };
+            const b = d.data();
+            if (b.ubicacion !== 'PLANTA') throw { motivo: b.ubicacion === 'PROCESADO' ? 'Este bloque YA FUE CORTADO en una tanda. No se puede eliminar.' : 'Este bloque está en la sala de corte. Devuélvalo a planta antes de eliminarlo.' };
+            tx.set(db.collection("bloques_eliminados").doc(String(id)), Object.assign({}, b, { eliminadoPor: currentUser ? currentUser.name : '', fechaEliminacion: Date.now() }));
+            tx.delete(ref);
+            return b;
+        });
+    } catch (err) {
+        console.error(err);
+        return alert(err && err.motivo ? "⛔ " + err.motivo : "❌ No se pudo eliminar. Revise su conexión.");
     }
-
-    db.collection("bloques_inventario").doc(String(id)).delete();
+    const infoCatalogo = dbTiposBloque.find(t => t.tipo === bloqueInfo.tipo);
+    if(infoCatalogo) dbTolva += infoCatalogo.volReal;
     save(); // Para actualizar dbTolva
     showToast("Bloque eliminado permanentemente.");
 }
@@ -13006,16 +13019,20 @@ async function auditarTandasBloques() {
             const b = estados.get(id);
             if (tandas.length > 1) repetidos.push({ id, b, tandas });
             const ultima = tandas.reduce((a, r) => (Number(r.id) > Number(a.id) ? r : a), tandas[0]);
-            if (!b) { filas.push({ id, b, tanda: ultima, problema: 'El bloque ya no existe (fue eliminado)' }); return; }
+            if (!b) { // El código sale del texto del reporte: termina en "#" + los 4 últimos dígitos del id
+                const cod = String(ultima.bloques || '').split(', ').find(c => c.endsWith('#' + String(id).slice(-4))) || '';
+                filas.push({ id, b, tanda: ultima, codigoEliminado: cod, problema: 'El bloque ya no existe (fue eliminado después del corte)' }); return;
+            }
             if (b.ubicacion !== 'PROCESADO') filas.push({ id, b, tanda: ultima, problema: b.ubicacion === 'PLANTA' ? 'Figura cortado, pero hoy está EN PLANTA' : 'Figura cortado, pero hoy está EN SALA DE CORTE' });
             else if (String(b.tandaProceso) !== String(ultima.id) && tandas.length === 1) filas.push({ id, b, tanda: ultima, problema: 'Está procesado en otra tanda (' + fmt(b.tandaProceso) + ')', soloInfo: true });
         });
         const esAdmin = currentUser && currentUser.role === 'ADMIN';
-        const filaHtml = (x) => `<tr><td><b>${esc(x.b ? x.b.codigo : x.id)}</b><br><small>${x.b ? esc(x.b.densFinal + ' | ' + x.b.tipo) : ''}</small></td>
+        const filaHtml = (x) => `<tr><td><b>${esc(x.b ? x.b.codigo : (x.codigoEliminado || x.id))}</b><br><small>${x.b ? esc(x.b.densFinal + ' | ' + x.b.tipo) : 'id ' + esc(x.id)}</small></td>
             <td>${fmt(x.tanda.id)}<br><small>Operador: ${esc(x.tanda.operador || '-')}</small></td>
             <td style="color:#b91c1c;font-weight:bold">${esc(x.problema)}</td>
             <td><small>Enviado a sala: ${x.b && x.b.fechaEnvioCorte ? fmt(x.b.fechaEnvioCorte) : '-'}<br>Última modificación: ${x.b ? esc(x.b.fechaModificado || '-') : '-'}</small></td>
-            <td>${esAdmin && x.b && !x.soloInfo ? `<button onclick="window.opener.corregirBloqueDeTanda('${escJs(x.id)}', ${Number(x.tanda.id)}, this)">✅ Marcar como cortado en esa tanda</button>` : ''}</td></tr>`;
+            <td>${esAdmin && x.b && !x.soloInfo ? `<button onclick="window.opener.corregirBloqueDeTanda('${escJs(x.id)}', ${Number(x.tanda.id)}, this)">✅ Marcar como cortado en esa tanda</button>` : ''}
+                ${esAdmin && !x.b ? `<button onclick="window.opener.reemplazarBloqueEnTanda('${escJs(x.id)}', ${Number(x.tanda.id)}, '${escJs(x.codigoEliminado || '')}', this)">🔁 Reemplazar por el bloque que quedó en planta</button>` : ''}</td></tr>`;
         const totalBloques = reportes.reduce((s, r) => s + (r.bloquesIds || []).length, 0);
         win.document.open();
         win.document.write(`<html><head><title>Auditoría de cortes</title><style>
@@ -13036,6 +13053,37 @@ async function auditarTandasBloques() {
         win.document.body.innerHTML = '<p style="font-family:sans-serif;padding:20px;color:#b91c1c">Error al consultar. Revise su conexión.</p>';
     }
 }
+// Versión 26: un bloque de una tanda fue ELIMINADO después del corte. Se reemplaza en la tanda por el bloque
+// que quedó "en planta" (el mismo bloque físico registrado dos veces), para que inventario y reporte cuadren.
+async function reemplazarBloqueEnTanda(idEliminado, tandaId, codigoEliminado, boton) {
+    if (!currentUser || currentUser.role !== 'ADMIN') return alert("❌ Solo el administrador puede corregir.");
+    const partes = String(codigoEliminado || '').split('-'); // "9122-D8-53A-#4528" -> D8, 53A
+    const candidatos = dbBloques.filter(b => b.ubicacion === 'PLANTA' && partes.length >= 3 && b.densFinal === partes[1] && b.tipo === partes[2]);
+    const sugerido = candidatos.length === 1 ? candidatos[0].codigo : '';
+    const codigo = prompt(`El bloque ${codigoEliminado || idEliminado} figura cortado en la tanda del ${new Date(Number(tandaId)).toLocaleString()}, pero fue eliminado del inventario.\n\nEscriba el CÓDIGO del bloque EN PLANTA que realmente se cortó en su lugar:` + (candidatos.length ? `\n\nBloques ${partes[1]} | ${partes[2]} en planta: ${candidatos.map(b => b.codigo).join(', ')}` : ''), sugerido);
+    if (!codigo) return;
+    const nuevo = dbBloques.find(b => b.ubicacion === 'PLANTA' && String(b.codigo).trim().toUpperCase() === codigo.trim().toUpperCase());
+    if (!nuevo) return alert("❌ No hay ningún bloque EN PLANTA con ese código.");
+    if (!confirm(`¿Reemplazar en esa tanda el bloque eliminado ${codigoEliminado || idEliminado} por ${nuevo.codigo}?\n\n• ${nuevo.codigo} pasa a CORTADO en esa tanda (sale del inventario de planta).\n• El reporte de corte queda con el código correcto.\n• No cambia la tolva, los productos ni las piezas obtenidas.`)) return;
+    const refBloque = db.collection("bloques_inventario").doc(String(nuevo.id));
+    const refReporte = db.collection("cortes_reportes").doc(String(tandaId));
+    try {
+        await db.runTransaction(async (tx) => {
+            const dB = await tx.get(refBloque), dR = await tx.get(refReporte);
+            if (!dB.exists || dB.data().ubicacion !== 'PLANTA') throw { motivo: 'El bloque ya no está en planta.' };
+            if (!dR.exists) throw { motivo: 'El reporte de corte ya no existe.' };
+            const r = dR.data();
+            const ids = (r.bloquesIds || []).map(x => String(x) === String(idEliminado) ? nuevo.id : x);
+            const texto = String(r.bloques || '').split(', ').map(c => (codigoEliminado && c === codigoEliminado) ? nuevo.codigo : c).join(', ');
+            const nota = { fecha: Date.now(), usuario: currentUser.name, detalle: `Bloque eliminado ${codigoEliminado || idEliminado} reemplazado por ${nuevo.codigo}` };
+            tx.update(refBloque, { ubicacion: 'PROCESADO', tandaProceso: Number(tandaId), fechaEnvioCorte: Number(tandaId), fechaModificado: new Date().toLocaleString() + ' (corregido por auditoría: ' + currentUser.name + ')' });
+            tx.update(refReporte, { bloquesIds: ids, bloques: texto, correcciones: (r.correcciones || []).concat([nota]) });
+        });
+        if (boton) { boton.disabled = true; boton.textContent = '✔ Reemplazado por ' + nuevo.codigo; boton.style.background = '#64748b'; }
+        showToast('✅ Tanda corregida.');
+    } catch (err) { console.error(err); alert(err && err.motivo ? '⛔ ' + err.motivo : "❌ No se pudo corregir. Revise su conexión."); }
+}
+
 async function corregirBloqueDeTanda(idBloque, tandaId, boton) {
     if (!currentUser || currentUser.role !== 'ADMIN') return alert("❌ Solo el administrador puede corregir.");
     if (!confirm("¿Marcar este bloque como CORTADO en esa tanda?\n\nSolo cambia el estado del bloque (sale del inventario de planta). No cambia la tolva, los productos ni el reporte.")) return;
