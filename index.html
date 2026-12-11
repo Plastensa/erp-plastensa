@@ -1071,7 +1071,7 @@
                 <i data-lucide="bar-chart-2" class="w-4 h-4"></i> Resumen del Periodo por Tipos
             </h3>
             <div class="flex gap-2">
-            <button onclick="auditarTandasBloques()" class="bg-slate-700 text-white px-4 py-2 rounded-xl text-[10px] font-black shadow-sm transition-colors flex items-center gap-2 uppercase tracking-widest">
+            <button id="btn-auditar-cortes" style="display:none" onclick="auditarTandasBloques()" class="bg-slate-700 text-white px-4 py-2 rounded-xl text-[10px] font-black shadow-sm transition-colors flex items-center gap-2 uppercase tracking-widest">
                 <i data-lucide="search-check" class="w-4 h-4"></i> AUDITAR CORTES
             </button>
             <button onclick="detalleDiarioBloques()" class="bg-slate-700 hover:bg-slate-600 text-white px-4 py-2 rounded-xl text-[10px] font-black shadow-sm transition-colors flex items-center gap-2 uppercase tracking-widest">
@@ -3454,6 +3454,9 @@
 
 // 3. FUNCIÓN DE GUARDADO EN LA NUBE (VERSION PARTICIONADA ANTI-COLAPSO)
 // NUEVO: Memoria caché para no subir datos repetidos a Google y saturar la red
+        // Versión 28: último valor conocido EN LA NUBE de cada dato general (precios, personal, tolva...).
+        // Al guardar solo se envían los datos que este equipo cambió, nunca los demás.
+        let baseCentrales = {};
         let ultimaVezGuardado = {
             centrales: "", productos: "", clientes: "", caja: "", rrhh: ""
         };
@@ -3563,19 +3566,25 @@
             const paqueteCaja = JSON.stringify(dbMovimientosCaja);
             const paqueteRRHH = JSON.stringify({ dbAsistenciaAuditada, dbBoletasEmitidas });
 
-            // 1. Solo guardamos Centrales si hubo un cambio real
+            // 1. Datos generales: versión 28, SOLO los datos que este equipo cambió.
+            //    Antes se reescribía el documento completo, y un equipo con datos viejos (por ejemplo, sin internet
+            //    un rato) podía devolver los precios, el personal o la tolva a valores antiguos.
             if (paqueteCentrales !== ultimaVezGuardado.centrales) {
-                db.collection("plastensa_erp").doc("datos_centrales").set({
-                    dbExtSellers: JSON.stringify(dbExtSellers),
-                    dbIntSellers: JSON.stringify(dbIntSellers),
-                    dbPendingVerifications: JSON.stringify(dbPendingVerifications),
-                    dbMpTipos: JSON.stringify(dbMpTipos),
-                    dbPreciosBase: JSON.stringify(dbPreciosBase),
-                    dbBancoRetazos: JSON.stringify(dbBancoRetazos),
-                    dbTolva: dbTolva,
-                    pizarraMateriaPrima: JSON.stringify(pizarraMateriaPrima),
+                const actuales = {
+                    dbExtSellers: JSON.stringify(dbExtSellers), dbIntSellers: JSON.stringify(dbIntSellers),
+                    dbPendingVerifications: JSON.stringify(dbPendingVerifications), dbMpTipos: JSON.stringify(dbMpTipos),
+                    dbPreciosBase: JSON.stringify(dbPreciosBase), dbBancoRetazos: JSON.stringify(dbBancoRetazos),
+                    dbTolva: String(dbTolva), pizarraMateriaPrima: JSON.stringify(pizarraMateriaPrima),
                     dbCotizacionesPerdidas: JSON.stringify(dbCotizacionesPerdidas)
-                }).then(() => guardadoTerminado('centrales'), error => guardadoFallido('centrales', 'Datos generales (personal, precios, tolva)', error));
+                };
+                const cambios = {};
+                Object.keys(actuales).forEach(k => { if (actuales[k] !== baseCentrales[k]) cambios[k] = (k === 'dbTolva') ? dbTolva : actuales[k]; });
+                if (Object.keys(cambios).length > 0) {
+                    cambios.ultimoGuardado = { usuario: currentUser ? currentUser.name : '', fecha: new Date().toLocaleString(), datos: Object.keys(cambios).join(', ') };
+                    db.collection("plastensa_erp").doc("datos_centrales").set(cambios, { merge: true })
+                        .then(() => guardadoTerminado('centrales'), error => guardadoFallido('centrales', 'Datos generales (personal, precios, tolva)', error));
+                    Object.keys(actuales).forEach(k => { if (k in cambios) baseCentrales[k] = actuales[k]; });
+                }
                 ultimaVezGuardado.centrales = paqueteCentrales;
             }
 
@@ -3947,6 +3956,13 @@ function iniciarRadar(userEmail) {
             dbTolva = data.dbTolva !== undefined ? parseFloat(data.dbTolva) : (parseFloat(localStorage.getItem('plast_vol_maquina')) || 0);
             pizarraMateriaPrima = data.pizarraMateriaPrima ? JSON.parse(data.pizarraMateriaPrima) : {};
             dbCotizacionesPerdidas = data.dbCotizacionesPerdidas ? JSON.parse(data.dbCotizacionesPerdidas) : [];
+            baseCentrales = { // Versión 28: lo que hay en la nube, para guardar solo lo que cambie
+                dbExtSellers: JSON.stringify(dbExtSellers), dbIntSellers: JSON.stringify(dbIntSellers),
+                dbPendingVerifications: JSON.stringify(dbPendingVerifications), dbMpTipos: JSON.stringify(dbMpTipos),
+                dbPreciosBase: JSON.stringify(dbPreciosBase), dbBancoRetazos: JSON.stringify(dbBancoRetazos),
+                dbTolva: String(dbTolva), pizarraMateriaPrima: JSON.stringify(pizarraMateriaPrima),
+                dbCotizacionesPerdidas: JSON.stringify(dbCotizacionesPerdidas)
+            };
             
             if (!doc.metadata.fromCache) erpDataLoaded = true; // Solo con datos confirmados por la nube
             radarActivo = true;
@@ -8408,6 +8424,8 @@ function getFilterableDate(dateStr) {
 function renderInventarioBloques() {
     const tbody = document.getElementById('inventario-bloques-body');
     if(!tbody) return;
+    const btnAuditar = document.getElementById('btn-auditar-cortes'); // Versión 27: solo el administrador ve "Auditar cortes"
+    if (btnAuditar) btnAuditar.style.display = (currentUser && currentUser.role === 'ADMIN') ? '' : 'none';
 
     // --- MEMORIA ANTI-RADAR ---
     const seleccionadosAnteriores = Array.from(document.querySelectorAll('.bloque-checkbox:checked')).map(cb => cb.value);
@@ -12993,6 +13011,7 @@ async function cerrarTarjetasCorteManual(idsString) {
 // AUDITORÍA DE CORTES (versión 25): compara los bloques que figuran en cada tanda de corte con su estado real.
 // Encuentra bloques que figuran como cortados en un reporte pero que hoy están "en planta" o "en sala de corte".
 async function auditarTandasBloques() {
+    if (!currentUser || currentUser.role !== 'ADMIN') return alert("❌ La auditoría de cortes es solo para el administrador.");
     const dateDesdeStr = document.getElementById('filtro-fecha-desde').value;
     const dateHastaStr = document.getElementById('filtro-fecha-hasta').value;
     const hoyR = new Date();
