@@ -1070,9 +1070,14 @@
             <h3 class="font-black uppercase tracking-widest text-xs text-blue-400 flex items-center gap-2">
                 <i data-lucide="bar-chart-2" class="w-4 h-4"></i> Resumen del Periodo por Tipos
             </h3>
+            <div class="flex gap-2">
+            <button onclick="detalleDiarioBloques()" class="bg-slate-700 hover:bg-slate-600 text-white px-4 py-2 rounded-xl text-[10px] font-black shadow-sm transition-colors flex items-center gap-2 uppercase tracking-widest">
+                <i data-lucide="calendar-days" class="w-4 h-4"></i> DETALLE POR DÍA
+            </button>
             <button onclick="generarResumenBloquesNube()" class="bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 rounded-xl text-[10px] font-black shadow-sm transition-colors flex items-center gap-2 uppercase tracking-widest">
                 <i data-lucide="cloud-download" class="w-4 h-4"></i> CALCULAR RESUMEN
             </button>
+            </div>
         </div>
         <div class="overflow-x-auto">
             <table class="w-full text-left text-xs whitespace-nowrap">
@@ -12935,6 +12940,83 @@ async function cerrarTarjetasCorteManual(idsString) {
     } catch (err) {
         console.error("Error al cerrar tarjetas:", err);
         alert("❌ No se pudieron cerrar las tarjetas. Revise su conexión e intente de nuevo.");
+    }
+}
+
+// DETALLE POR DÍA (versión 24): producción y corte de bloques por tipo y por día, con el mismo formato
+// que la planilla de control del Drive, para encontrar en qué día está una diferencia.
+async function detalleDiarioBloques() {
+    const dateDesdeStr = document.getElementById('filtro-fecha-desde').value;
+    const dateHastaStr = document.getElementById('filtro-fecha-hasta').value;
+    const hoyR = new Date();
+    const tDesde = dateDesdeStr ? new Date(dateDesdeStr + "T00:00:00").getTime() : new Date(hoyR.getFullYear(), hoyR.getMonth(), 1).getTime();
+    const tHasta = dateHastaStr ? new Date(dateHastaStr + "T23:59:59").getTime() : Date.now();
+    if (tHasta - tDesde > 62 * 24 * 3600 * 1000) return alert("Elija un período de hasta 2 meses.");
+    const win = window.open('', '_blank'); // Se abre ya (para que el navegador no la bloquee)
+    if (!win) return alert("El navegador bloqueó la ventana. Permita las ventanas emergentes para este sitio.");
+    win.document.write('<p style="font-family:sans-serif;padding:20px">Consultando los movimientos de bloques...</p>');
+    try {
+        const MARGEN = 60 * 24 * 60 * 60 * 1000;
+        const [snapProd, snapProc] = await Promise.all([
+            db.collection("bloques_inventario").where("id", ">=", tDesde - MARGEN).get(),
+            db.collection("bloques_inventario").where("tandaProceso", ">=", tDesde - MARGEN).get()
+        ]);
+        const bloques = new Map();
+        snapProd.forEach(d => bloques.set(String(d.id), d.data()));
+        snapProc.forEach(d => bloques.set(String(d.id), d.data()));
+        dbBloques.forEach(b => bloques.set(String(b.id), b));
+
+        // Días del período
+        const dias = [];
+        for (let t = new Date(tDesde); t.getTime() <= tHasta; t.setDate(t.getDate() + 1)) dias.push(`${t.getDate()}/${t.getMonth() + 1}`);
+        const diaDe = (ms) => { const d = new Date(ms); return `${d.getDate()}/${d.getMonth() + 1}`; };
+        const prod = {}, corte = {}, enSala = {};
+        const sumar = (tabla, clave, dia) => { tabla[clave] = tabla[clave] || {}; tabla[clave][dia] = (tabla[clave][dia] || 0) + 1; };
+
+        bloques.forEach(b => {
+            const clave = `${b.densFinal} | ${b.tipo}`;
+            const esInicial = (b.operador === 'Sistema' || (b.estado && String(b.estado).toUpperCase().includes('INICIAL')));
+            const tProd = esInicial ? NaN : getFilterableDate(b.fecha);
+            if (!isNaN(tProd) && tProd >= tDesde && tProd <= tHasta) sumar(prod, clave, diaDe(tProd));
+            if (b.ubicacion === 'PROCESADO' && Number(b.tandaProceso) >= tDesde && Number(b.tandaProceso) <= tHasta) sumar(corte, clave, diaDe(Number(b.tandaProceso)));
+            if (b.ubicacion === 'CORTADO') enSala[clave] = (enSala[clave] || 0) + 1;
+        });
+
+        const tabla = (titulo, datos, color) => {
+            const claves = Object.keys(datos).sort();
+            if (!claves.length) return `<h2>${titulo}</h2><p>Sin movimientos en el período.</p>`;
+            const totDia = {}; let totGeneral = 0;
+            const filas = claves.map(k => {
+                let tot = 0;
+                const celdas = dias.map(d => { const n = datos[k][d] || 0; tot += n; totDia[d] = (totDia[d] || 0) + n; return `<td class="${n ? 'v' : ''}">${n || ''}</td>`; }).join('');
+                totGeneral += tot;
+                return `<tr><th>${esc(k)}</th>${celdas}<td class="t">${tot}</td></tr>`;
+            }).join('');
+            return `<h2 style="color:${color}">${titulo}</h2><table><tr><th>TIPO</th>${dias.map(d => `<th>${d}</th>`).join('')}<th>TOTAL</th></tr>${filas}
+                    <tr class="pie"><th>TOTAL</th>${dias.map(d => `<td>${totDia[d] || 0}</td>`).join('')}<td class="t">${totGeneral}</td></tr></table>`;
+        };
+        const fmt = (t) => { const d = new Date(t); return `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`; };
+        const sala = Object.keys(enSala).sort().map(k => `<li>${esc(k)}: <b>${enSala[k]}</b></li>`).join('');
+        win.document.open();
+        win.document.write(`<html><head><title>Detalle por día de bloques</title><style>
+            body{font-family:Arial,sans-serif;padding:20px;color:#0f172a} h1{font-size:18px} h2{font-size:15px;margin-top:28px}
+            table{border-collapse:collapse;font-size:11px} th,td{border:1px solid #cbd5e1;padding:4px 6px;text-align:center}
+            th{background:#f1f5f9;white-space:nowrap} td.v{background:#dcfce7;font-weight:bold;color:#1d4ed8} td.t{font-weight:bold;background:#e2e8f0}
+            tr.pie td,tr.pie th{font-weight:bold;background:#e2e8f0} .nota{font-size:12px;color:#475569}
+            @media print{button{display:none}}
+        </style></head><body>
+            <h1>DETALLE POR DÍA DE BLOQUES — Período ${fmt(tDesde)} al ${fmt(tHasta)}</h1>
+            <p class="nota">Producción: según la fecha de registro de cada bloque (sin saldos iniciales). Corte: según la fecha de la tanda registrada en la Sala de Corte.</p>
+            <button onclick="window.print()">🖨️ Imprimir</button>
+            ${tabla('PRODUCCIÓN (bloques registrados)', prod, '#15803d')}
+            ${tabla('CORTE (bloques procesados en tandas)', corte, '#b91c1c')}
+            <h2>EN LA SALA DE CORTE AHORA (enviados, todavía sin cortar)</h2>
+            ${sala ? `<ul>${sala}</ul>` : '<p>Ninguno.</p>'}
+        </body></html>`);
+        win.document.close();
+    } catch (e) {
+        console.error("Error en el detalle por día:", e);
+        win.document.body.innerHTML = '<p style="font-family:sans-serif;padding:20px;color:#b91c1c">Error al consultar los bloques. Revise su conexión.</p>';
     }
 }
 
