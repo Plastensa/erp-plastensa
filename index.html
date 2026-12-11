@@ -1071,6 +1071,9 @@
                 <i data-lucide="bar-chart-2" class="w-4 h-4"></i> Resumen del Periodo por Tipos
             </h3>
             <div class="flex gap-2">
+            <button onclick="auditarTandasBloques()" class="bg-slate-700 text-white px-4 py-2 rounded-xl text-[10px] font-black shadow-sm transition-colors flex items-center gap-2 uppercase tracking-widest">
+                <i data-lucide="search-check" class="w-4 h-4"></i> AUDITAR CORTES
+            </button>
             <button onclick="detalleDiarioBloques()" class="bg-slate-700 hover:bg-slate-600 text-white px-4 py-2 rounded-xl text-[10px] font-black shadow-sm transition-colors flex items-center gap-2 uppercase tracking-widest">
                 <i data-lucide="calendar-days" class="w-4 h-4"></i> DETALLE POR DÍA
             </button>
@@ -8494,22 +8497,32 @@ function toggleCorteBtn() {
     else { btn.classList.add('hidden'); }
 }
 
-function enviarSeleccionadosACorte() {
-    const checkboxes = document.querySelectorAll('.bloque-checkbox:checked');
+async function enviarSeleccionadosACorte() {
+    const checkboxes = Array.from(document.querySelectorAll('.bloque-checkbox:checked'));
     if(checkboxes.length === 0) return;
     
     if(confirm(`¿Estás seguro de enviar ${checkboxes.length} bloques a la máquina de corte?`)) {
-        checkboxes.forEach(cb => {
+        // Versión 25: cada bloque se mueve solo si en la nube sigue EN PLANTA (evita pisar un cambio hecho desde otro equipo)
+        let enviados = 0; const omitidos = [];
+        await Promise.all(checkboxes.map(async cb => {
             const id = parseInt(cb.value);
             const bloque = dbBloques.find(b => b.id === id);
-            if(bloque) {
-                bloque.ubicacion = 'CORTADO'; bloque.fechaEnvioCorte = Date.now(); // Fecha en que salió de planta
-                db.collection("bloques_inventario").doc(String(bloque.id)).set(bloque);
-            }
-        });
-        
+            if(!bloque) return;
+            const ref = db.collection("bloques_inventario").doc(String(bloque.id));
+            try {
+                const ok = await db.runTransaction(async (tx) => {
+                    const d = await tx.get(ref);
+                    if (!d.exists || d.data().ubicacion !== 'PLANTA') return false;
+                    tx.update(ref, { ubicacion: 'CORTADO', fechaEnvioCorte: Date.now() }); // Fecha en que salió de planta
+                    return true;
+                });
+                if (ok) enviados++; else omitidos.push(bloque.codigo);
+            } catch (err) { console.error(err); omitidos.push(bloque.codigo + ' (sin conexión)'); }
+        }));
+        checkboxes.forEach(cb => cb.checked = false);
         toggleCorteBtn();
-        showToast(`${checkboxes.length} bloques enviados a corte.`);
+        showToast(`${enviados} bloques enviados a corte.`);
+        if (omitidos.length) alert(`⚠️ No se enviaron ${omitidos.length} bloques porque ya no estaban en planta (otro usuario los movió) o no hubo conexión:\n\n${omitidos.join('\n')}`);
     }
 }
 
@@ -8518,8 +8531,14 @@ function devolverBloqueAPlanta(id) {
     
     const bloque = dbBloques.find(b => b.id === id);
     if(bloque) {
-        bloque.ubicacion = 'PLANTA'; bloque.fechaEnvioCorte = null; // Volvió a planta
-        db.collection("bloques_inventario").doc(String(bloque.id)).set(bloque)
+        // Versión 25: se verifica en la nube que el bloque siga en la sala de corte (si ya se cortó, NO se devuelve)
+        const ref = db.collection("bloques_inventario").doc(String(bloque.id));
+        db.runTransaction(async (tx) => {
+            const d = await tx.get(ref);
+            if (!d.exists) throw { motivo: 'El bloque ya no existe.' };
+            if (d.data().ubicacion !== 'CORTADO') throw { motivo: d.data().ubicacion === 'PROCESADO' ? 'Este bloque YA FUE CORTADO en una tanda. No se puede devolver a planta.' : 'Este bloque ya está en planta.' };
+            tx.update(ref, { ubicacion: 'PLANTA', fechaEnvioCorte: null }); // Volvió a planta
+        })
         .then(() => {
             showToast("Bloque devuelto a Planta.");
             renderSalaCorte();
@@ -8527,7 +8546,7 @@ function devolverBloqueAPlanta(id) {
         })
         .catch(err => {
             console.error("Error al devolver bloque:", err);
-            alert("Error de conexión al devolver el bloque.");
+            alert(err && err.motivo ? "⛔ " + err.motivo : "Error de conexión al devolver el bloque.");
         });
     }
 }
@@ -9233,8 +9252,9 @@ function cerrarAsistenteCorte() {
     calcVolCorteDin();
 }
 
-function procesarEjecucionCorte() {
+async function procesarEjecucionCorte() {
     if(!corteOperacionActiva) return;
+    if(window.corteVerificandoBloques) return; // Evita doble clic mientras se verifica
     if(corteCart.length === 0) return alert("El carrito está vacío. Agregue productos.");
 
     let bloquesElegidosIds = [];
@@ -9322,13 +9342,27 @@ function procesarEjecucionCorte() {
     }
     // -------------------------------------------------------
 
+    // Versión 25: verificar en la nube que todos los bloques elegidos sigan en la sala de corte
+    if (corteOperacionActiva.modoInput === 'BLOQUES') {
+        window.corteVerificandoBloques = true;
+        try {
+            const docs = await Promise.all(bloquesElegidosIds.map(id => db.collection("bloques_inventario").doc(String(id)).get({ source: 'server' })));
+            const malos = docs.filter(d => !d.exists || d.data().ubicacion !== 'CORTADO').map(d => d.exists ? `${d.data().codigo} (${d.data().ubicacion === 'PROCESADO' ? 'ya fue cortado' : 'está en planta'})` : 'bloque eliminado');
+            if (malos.length) { window.corteVerificandoBloques = false; return alert(`⛔ NO SE REGISTRÓ EL CORTE\n\nEstos bloques ya no están en la sala de corte (otro usuario los movió):\n\n${malos.join('\n')}\n\nDesmárquelos e intente de nuevo.`); }
+        } catch (err) {
+            console.error(err);
+            if (!confirm("⚠️ No se pudo verificar los bloques en la nube (sin conexión).\n\n¿Registrar el corte de todas formas?")) { window.corteVerificandoBloques = false; return; }
+        }
+        window.corteVerificandoBloques = false;
+    }
+
     // 1. DAR DE BAJA MATERIA PRIMA DIRECTO EN FIREBASE
     if (corteOperacionActiva.modoInput === 'BLOQUES') {
         dbBloques.forEach(b => {
             const isElegido = bloquesElegidosIds.some(id => String(id) === String(b.id));
             if(isElegido) {
                 b.ubicacion = 'PROCESADO'; b.tandaProceso = tandaId; b.fechaModificado = new Date().toLocaleString();
-                db.collection("bloques_inventario").doc(String(b.id)).set(b);
+                db.collection("bloques_inventario").doc(String(b.id)).update({ ubicacion: 'PROCESADO', tandaProceso: tandaId, fechaModificado: b.fechaModificado }); // Solo el estado
             }
         });
     } else {
@@ -12941,6 +12975,80 @@ async function cerrarTarjetasCorteManual(idsString) {
         console.error("Error al cerrar tarjetas:", err);
         alert("❌ No se pudieron cerrar las tarjetas. Revise su conexión e intente de nuevo.");
     }
+}
+
+// AUDITORÍA DE CORTES (versión 25): compara los bloques que figuran en cada tanda de corte con su estado real.
+// Encuentra bloques que figuran como cortados en un reporte pero que hoy están "en planta" o "en sala de corte".
+async function auditarTandasBloques() {
+    const dateDesdeStr = document.getElementById('filtro-fecha-desde').value;
+    const dateHastaStr = document.getElementById('filtro-fecha-hasta').value;
+    const hoyR = new Date();
+    const tDesde = dateDesdeStr ? new Date(dateDesdeStr + "T00:00:00").getTime() : new Date(hoyR.getFullYear(), hoyR.getMonth(), 1).getTime();
+    const tHasta = dateHastaStr ? new Date(dateHastaStr + "T23:59:59").getTime() : Date.now();
+    const win = window.open('', '_blank');
+    if (!win) return alert("El navegador bloqueó la ventana. Permita las ventanas emergentes para este sitio.");
+    win.document.write('<p style="font-family:sans-serif;padding:20px">Revisando las tandas de corte y sus bloques...</p>');
+    try {
+        const snapR = await db.collection("cortes_reportes").where("id", ">=", tDesde).where("id", "<=", tHasta).get();
+        const reportes = []; snapR.forEach(d => reportes.push(d.data()));
+        const usos = new Map(); // id de bloque -> tandas donde figura
+        reportes.forEach(r => (r.bloquesIds || []).forEach(id => { const k = String(id); usos.set(k, (usos.get(k) || []).concat([r])); }));
+        const ids = [...usos.keys()];
+        const estados = new Map();
+        for (let i = 0; i < ids.length; i += 50) { // De a 50 consultas a la vez
+            const lote = ids.slice(i, i + 50);
+            const docs = await Promise.all(lote.map(id => db.collection("bloques_inventario").doc(id).get()));
+            docs.forEach((d, j) => estados.set(lote[j], d.exists ? d.data() : null));
+        }
+        const fmt = (t) => { const d = new Date(Number(t)); return isNaN(d) ? '-' : d.toLocaleString(); };
+        const filas = []; const repetidos = [];
+        usos.forEach((tandas, id) => {
+            const b = estados.get(id);
+            if (tandas.length > 1) repetidos.push({ id, b, tandas });
+            const ultima = tandas.reduce((a, r) => (Number(r.id) > Number(a.id) ? r : a), tandas[0]);
+            if (!b) { filas.push({ id, b, tanda: ultima, problema: 'El bloque ya no existe (fue eliminado)' }); return; }
+            if (b.ubicacion !== 'PROCESADO') filas.push({ id, b, tanda: ultima, problema: b.ubicacion === 'PLANTA' ? 'Figura cortado, pero hoy está EN PLANTA' : 'Figura cortado, pero hoy está EN SALA DE CORTE' });
+            else if (String(b.tandaProceso) !== String(ultima.id) && tandas.length === 1) filas.push({ id, b, tanda: ultima, problema: 'Está procesado en otra tanda (' + fmt(b.tandaProceso) + ')', soloInfo: true });
+        });
+        const esAdmin = currentUser && currentUser.role === 'ADMIN';
+        const filaHtml = (x) => `<tr><td><b>${esc(x.b ? x.b.codigo : x.id)}</b><br><small>${x.b ? esc(x.b.densFinal + ' | ' + x.b.tipo) : ''}</small></td>
+            <td>${fmt(x.tanda.id)}<br><small>Operador: ${esc(x.tanda.operador || '-')}</small></td>
+            <td style="color:#b91c1c;font-weight:bold">${esc(x.problema)}</td>
+            <td><small>Enviado a sala: ${x.b && x.b.fechaEnvioCorte ? fmt(x.b.fechaEnvioCorte) : '-'}<br>Última modificación: ${x.b ? esc(x.b.fechaModificado || '-') : '-'}</small></td>
+            <td>${esAdmin && x.b && !x.soloInfo ? `<button onclick="window.opener.corregirBloqueDeTanda('${escJs(x.id)}', ${Number(x.tanda.id)}, this)">✅ Marcar como cortado en esa tanda</button>` : ''}</td></tr>`;
+        const totalBloques = reportes.reduce((s, r) => s + (r.bloquesIds || []).length, 0);
+        win.document.open();
+        win.document.write(`<html><head><title>Auditoría de cortes</title><style>
+            body{font-family:Arial,sans-serif;padding:20px;color:#0f172a} table{border-collapse:collapse;font-size:12px;margin-top:10px}
+            th,td{border:1px solid #cbd5e1;padding:6px 8px;text-align:left;vertical-align:top} th{background:#f1f5f9}
+            button{background:#16a34a;color:#fff;border:none;padding:8px 12px;border-radius:8px;font-weight:bold;cursor:pointer}
+            .ok{color:#15803d;font-weight:bold}</style></head><body>
+            <h2>AUDITORÍA DE CORTES — ${fmt(tDesde).split(',')[0]} al ${fmt(tHasta).split(',')[0]}</h2>
+            <p>Tandas revisadas: <b>${reportes.length}</b> · Bloques en las tandas: <b>${totalBloques}</b> · Bloques distintos: <b>${ids.length}</b></p>
+            <h3>Bloques con problema</h3>
+            ${filas.length ? `<table><tr><th>Bloque</th><th>Tanda donde figura</th><th>Problema</th><th>Historial</th><th></th></tr>${filas.map(filaHtml).join('')}</table>` : '<p class="ok">✅ Todos los bloques de las tandas están correctamente cortados.</p>'}
+            <h3>Bloques que figuran en más de una tanda</h3>
+            ${repetidos.length ? `<table><tr><th>Bloque</th><th>Tandas</th></tr>${repetidos.map(x => `<tr><td><b>${esc(x.b ? x.b.codigo : x.id)}</b></td><td>${x.tandas.map(r => fmt(r.id) + ' (' + esc(r.operador || '-') + ')').join('<br>')}</td></tr>`).join('')}</table>` : '<p class="ok">✅ Ninguno.</p>'}
+        </body></html>`);
+        win.document.close();
+    } catch (e) {
+        console.error("Error en la auditoría de cortes:", e);
+        win.document.body.innerHTML = '<p style="font-family:sans-serif;padding:20px;color:#b91c1c">Error al consultar. Revise su conexión.</p>';
+    }
+}
+async function corregirBloqueDeTanda(idBloque, tandaId, boton) {
+    if (!currentUser || currentUser.role !== 'ADMIN') return alert("❌ Solo el administrador puede corregir.");
+    if (!confirm("¿Marcar este bloque como CORTADO en esa tanda?\n\nSolo cambia el estado del bloque (sale del inventario de planta). No cambia la tolva, los productos ni el reporte.")) return;
+    const ref = db.collection("bloques_inventario").doc(String(idBloque));
+    try {
+        await db.runTransaction(async (tx) => {
+            const d = await tx.get(ref);
+            if (!d.exists) throw new Error('no existe');
+            if (d.data().ubicacion === 'PROCESADO') return;
+            tx.update(ref, { ubicacion: 'PROCESADO', tandaProceso: Number(tandaId), fechaModificado: new Date().toLocaleString() + ' (corregido por auditoría: ' + currentUser.name + ')' });
+        });
+        if (boton) { boton.disabled = true; boton.textContent = '✔ Corregido'; boton.style.background = '#64748b'; }
+    } catch (err) { console.error(err); alert("❌ No se pudo corregir. Revise su conexión."); }
 }
 
 // DETALLE POR DÍA (versión 24): producción y corte de bloques por tipo y por día, con el mismo formato
