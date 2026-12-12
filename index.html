@@ -3922,11 +3922,37 @@ function handleLogin(e) {
     });
 }
 
+// VERSIÓN 30: EXPULSIÓN AUTOMÁTICA. Si un usuario es eliminado o inhabilitado en Firebase, o quitado de las reglas,
+// su pantalla se cierra sola en pocos minutos (antes podía seguir viendo lo que ya tenía cargado).
+function expulsarUsuario(motivo) {
+    if (window.expulsandoUsuario) return;
+    window.expulsandoUsuario = true;
+    try {
+        document.getElementById('main-app').classList.add('hidden');
+        document.getElementById('login-screen').classList.remove('hidden');
+    } catch (e) {}
+    alert("🔒 " + motivo + "\n\nSi cree que es un error, consulte con el administrador.");
+    firebase.auth().signOut().catch(() => {}).finally(() => { try { sessionStorage.clear(); } catch (e) {} location.reload(); });
+}
+function verificarSesionVigente() {
+    const u = firebase.auth().currentUser;
+    if (!u || !navigator.onLine) return; // Sin internet no se decide nada
+    u.getIdToken(true).catch((err) => {
+        const codigo = (err && err.code) || '';
+        if (['auth/user-not-found', 'auth/user-disabled', 'auth/user-token-expired', 'auth/invalid-user-token'].includes(codigo)) {
+            expulsarUsuario("Su usuario ya no tiene acceso al sistema.");
+        }
+    });
+}
+
 // Google nos avisa si el acceso fue correcto o si la sesión ya estaba abierta
 firebase.auth().onAuthStateChanged((user) => {
     if (user) {
         if (!radarActivo) iniciarRadar(user.email);
+        verificarSesionVigente(); // Versión 30: comprobar al entrar y luego cada 3 minutos
+        if (!window.vigilanteSesion) window.vigilanteSesion = setInterval(verificarSesionVigente, 3 * 60 * 1000);
     } else {
+        if (currentUser) { location.reload(); return; } // Versión 30: la sesión se cerró: se borra todo lo cargado en pantalla
         document.getElementById('login-screen').classList.remove('hidden');
         document.getElementById('main-app').classList.add('hidden');
         radarActivo = false;
@@ -4009,6 +4035,7 @@ function iniciarRadar(userEmail) {
     }, (error) => {
         console.error("Error en el radar de Firebase: ", error);
         erpDataLoaded = false; 
+        if (error && error.code === 'permission-denied') expulsarUsuario("Su usuario ya no tiene acceso al sistema."); // Versión 30
     });
 
     // === NUEVOS RADARES PARA LOS CAJONES SEPARADOS (CANDADO DE CARGA ELIMINADO) ===
